@@ -1,0 +1,10 @@
+# Core dependencies for the Battleship AI project.
+numpy>=1.24
+matplotlib>=3.7
+pytest>=7.0
+# Optional: sharper resizing of the ship PNG logo in the GUI (tk.PhotoImage
+# is used as a fallback when Pillow is absent).
+# pillow>=10.0
+# Tkinter is part of the Python standard library (apt package python3-tk on
+# Debian/Ubuntu). It is only needed for the interactive GUI:
+#   sudo apt-get install python3-tk

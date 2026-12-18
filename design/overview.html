@@ -1,0 +1,1140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Battleship Command — Overview</title>
+<style>
+  :root {
+    --bg: #141414;
+    --shell: #181818;
+    --card: #202020;
+    --card-2: #242424;
+    --line: rgba(255,255,255,.075);
+    --line-strong: rgba(255,255,255,.13);
+    --text: #f3f3f1;
+    --muted: #8e8e8b;
+    --muted-2: #676764;
+    --green: #b8f27a;
+    --green-ink: #17200f;
+    --green-soft: rgba(184,242,122,.12);
+    --blue: #7c9cff;
+    --orange: #ff8b45;
+    --red: #ff6666;
+    --purple: #a78bfa;
+    --yellow: #f4c65b;
+    --radius: 22px;
+    --shadow: 0 18px 50px rgba(0,0,0,.28);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background:
+      radial-gradient(1200px 600px at 50% -20%, #232323 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    min-height: 100vh;
+    padding: 24px;
+    overflow-x: auto;
+  }
+
+  .app {
+    width: 1280px;
+    height: 960px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 78px 1fr;
+    gap: 16px;
+    padding: 16px;
+    background: #171717;
+    border: 1px solid #2b2b2b;
+    border-radius: 30px;
+    box-shadow: 0 30px 90px rgba(0,0,0,.55);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Sidebar                                                            */
+  /* ------------------------------------------------------------------ */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0 12px;
+    background: #1b1b1b;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+  }
+
+  .brand {
+    width: 54px;
+    height: 62px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 6px;
+    border-radius: 16px;
+    background: radial-gradient(circle at 50% 40%, rgba(184,242,122,.18), transparent 70%);
+  }
+
+  .brand img {
+    width: 30px;
+    height: auto;
+    filter: drop-shadow(0 0 10px rgba(184,242,122,.25));
+  }
+
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    width: 100%;
+    align-items: center;
+  }
+
+  .nav button {
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 13px;
+    background: transparent;
+    color: #777773;
+    cursor: pointer;
+    transition: .18s ease;
+  }
+
+  .nav button svg { width: 19px; height: 19px; }
+
+  .nav button:hover { background: #242424; color: #d8d8d4; }
+
+  .nav button.active {
+    background: var(--green);
+    color: var(--green-ink);
+    box-shadow: 0 8px 22px rgba(184,242,122,.18);
+  }
+
+  .nav .spacer { flex: 1; }
+
+  .nav .avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(145deg, #3a3a3a, #222);
+    border: 1px solid var(--line-strong);
+    color: var(--green);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .04em;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Main                                                               */
+  /* ------------------------------------------------------------------ */
+  .main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .topbar {
+    height: 60px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 0 6px;
+  }
+
+  .title-block { min-width: 250px; }
+
+  .title-block h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -.03em;
+  }
+
+  .title-block p {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .search {
+    flex: 1;
+    max-width: 440px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    background: #1d1d1d;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .search svg { width: 16px; height: 16px; opacity: .8; }
+
+  .top-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 999px;
+    background: #1e1e1e;
+    border: 1px solid var(--line);
+    color: #cfcfcb;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .pill .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px rgba(184,242,122,.65);
+  }
+
+  .icon-btn {
+    width: 38px; height: 38px;
+    display: grid; place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: #1e1e1e;
+    color: #aaa;
+  }
+
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  .cta {
+    height: 38px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 11px;
+    background: var(--green);
+    color: var(--green-ink);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    box-shadow: 0 8px 24px rgba(184,242,122,.16);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* KPI cards                                                          */
+  /* ------------------------------------------------------------------ */
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+
+  .kpi {
+    position: relative;
+    overflow: hidden;
+    min-height: 104px;
+    padding: 15px 16px 13px;
+    background: linear-gradient(180deg, #232323, #1e1e1e);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+  }
+
+  .kpi::after {
+    content: "";
+    position: absolute;
+    right: -22px; bottom: -34px;
+    width: 110px; height: 110px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(184,242,122,.10), transparent 68%);
+    pointer-events: none;
+  }
+
+  .kpi .label {
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: .02em;
+  }
+
+  .kpi .label .tag {
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: var(--green-soft);
+    color: var(--green);
+    font-size: 9px;
+    font-weight: 600;
+  }
+
+  .kpi .value {
+    margin-top: 8px;
+    font-size: 27px;
+    font-weight: 600;
+    letter-spacing: -.04em;
+  }
+
+  .kpi .value small {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+
+  .kpi .sub {
+    margin-top: 3px;
+    color: var(--muted-2);
+    font-size: 10px;
+  }
+
+  .spark {
+    position: absolute;
+    right: 12px; bottom: 10px;
+    width: 84px; height: 32px;
+    opacity: .9;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Cards                                                              */
+  /* ------------------------------------------------------------------ */
+  .card {
+    position: relative;
+    background: linear-gradient(180deg, #222222, #1e1e1e);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 17px 19px 0;
+  }
+
+  .card-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+  }
+
+  .card-head p {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+
+  .seg {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #191919;
+  }
+
+  .seg span {
+    padding: 5px 10px;
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 9.5px;
+  }
+
+  .seg span.on {
+    background: #2d2d2d;
+    color: #f0f0ec;
+  }
+
+  .grid-main {
+    display: grid;
+    grid-template-columns: 1.62fr 1fr;
+    gap: 12px;
+    min-height: 0;
+  }
+
+  .engagement { min-height: 442px; }
+
+  .engagement-body {
+    display: grid;
+    grid-template-columns: 386px 1fr;
+    gap: 18px;
+    padding: 12px 19px 19px;
+  }
+
+  .board-wrap {
+    display: grid;
+    grid-template-columns: 18px 1fr;
+    grid-template-rows: 1fr 18px;
+    gap: 5px;
+    align-self: start;
+  }
+
+  .board-labels-y,
+  .board-labels-x {
+    display: grid;
+    color: #686864;
+    font-size: 8.5px;
+    font-weight: 500;
+  }
+
+  .board-labels-y {
+    grid-template-rows: repeat(10, 1fr);
+    align-items: center;
+    text-align: center;
+  }
+
+  .board-labels-x {
+    grid-template-columns: repeat(10, 1fr);
+    align-items: center;
+    text-align: center;
+    grid-column: 2;
+  }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    grid-template-rows: repeat(10, 1fr);
+    width: 360px;
+    height: 360px;
+    padding: 1px;
+    background: #181818;
+    border: 1px solid #303030;
+    border-radius: 13px;
+    overflow: hidden;
+    box-shadow: inset 0 0 24px rgba(0,0,0,.45);
+  }
+
+  .cell {
+    position: relative;
+    background: #202020;
+    border-right: 1px solid #2b2b2b;
+    border-bottom: 1px solid #2b2b2b;
+  }
+
+  .cell.miss::after {
+    content: "";
+    position: absolute;
+    inset: 38%;
+    border-radius: 50%;
+    background: #4a4a4a;
+  }
+
+  .cell.hit {
+    background: radial-gradient(circle at 40% 35%, #ff8a8a, #d84444 72%);
+    box-shadow: inset 0 0 10px rgba(255,120,120,.45);
+  }
+
+  .cell.hit::after {
+    content: "";
+    position: absolute;
+    inset: 28%;
+    border: 2px solid rgba(255,235,235,.85);
+    border-radius: 50%;
+  }
+
+  .cell.reveal {
+    box-shadow: inset 0 0 0 3px var(--yellow);
+    background: #2d2a1d;
+  }
+
+  .cell.radar {
+    box-shadow: inset 0 0 0 2px var(--blue);
+  }
+
+  .cell.ship {
+    background: linear-gradient(145deg, #d8d8d4, #8d8d88);
+  }
+
+  .cell.ship::after {
+    content: "";
+    position: absolute;
+    inset: 22%;
+    border-radius: 4px;
+    background: #1d1d1d;
+  }
+
+  .mission {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mission-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: var(--green-soft);
+    border: 1px solid rgba(184,242,122,.18);
+    color: var(--green);
+    font-size: 9.5px;
+    font-weight: 600;
+  }
+
+  .status-pill .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px rgba(184,242,122,.8);
+  }
+
+  .mission-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .metric {
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(255,255,255,.018);
+  }
+
+  .metric .k {
+    color: var(--muted-2);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+  }
+
+  .metric .v {
+    margin-top: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+
+  .ship-visual {
+    position: relative;
+    flex: 1;
+    min-height: 126px;
+    margin-top: 8px;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    background:
+      radial-gradient(circle at 50% 52%, rgba(184,242,122,.10), transparent 54%),
+      linear-gradient(180deg, #1b1b1b, #171717);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+
+  .ship-visual::before {
+    content: "";
+    position: absolute;
+    width: 150px; height: 150px;
+    border: 1px dashed rgba(184,242,122,.16);
+    border-radius: 50%;
+  }
+
+  .ship-visual img {
+    position: relative;
+    height: 124px;
+    width: auto;
+    filter: drop-shadow(0 12px 22px rgba(0,0,0,.55)) drop-shadow(0 0 16px rgba(184,242,122,.10));
+    transform: rotate(0deg);
+  }
+
+  .ship-caption {
+    position: absolute;
+    left: 10px; bottom: 8px;
+    color: var(--muted-2);
+    font-size: 8.5px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+
+  .mission-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    color: var(--muted-2);
+    font-size: 9.5px;
+  }
+
+  .mission-foot b { color: #cfcfcb; font-weight: 500; }
+
+  /* ------------------------------------------------------------------ */
+  /* Belief / heatmap                                                   */
+  /* ------------------------------------------------------------------ */
+  .belief-body {
+    display: grid;
+    grid-template-columns: 1fr 130px;
+    gap: 14px;
+    padding: 12px 19px 16px;
+  }
+
+  .heat-wrap {
+    display: grid;
+    grid-template-columns: 14px 1fr;
+    grid-template-rows: 1fr 14px;
+    gap: 4px;
+  }
+
+  .heat-y, .heat-x {
+    display: grid;
+    color: #62625f;
+    font-size: 7px;
+    align-items: center;
+    text-align: center;
+  }
+
+  .heat-y { grid-template-rows: repeat(10, 1fr); }
+  .heat-x { grid-template-columns: repeat(10, 1fr); grid-column: 2; }
+
+  .heat {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    grid-template-rows: repeat(10, 1fr);
+    width: 220px;
+    height: 220px;
+    border: 1px solid #303030;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #171717;
+  }
+
+  .heat i {
+    display: block;
+    border-right: 1px solid rgba(0,0,0,.25);
+    border-bottom: 1px solid rgba(0,0,0,.25);
+  }
+
+  .heat-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .legend-title {
+    color: var(--muted);
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+  }
+
+  .legend-bar {
+    height: 7px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #1e2b3d, #2b5f8f, #4fa3c8, #b8f27a);
+  }
+
+  .legend-scale {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted-2);
+    font-size: 8.5px;
+  }
+
+  .legend-note {
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(255,255,255,.018);
+    color: var(--muted);
+    font-size: 9.5px;
+    line-height: 1.45;
+  }
+
+  .legend-note b { color: var(--text); font-weight: 600; }
+
+  .heat-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .heat-stat strong {
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -.03em;
+  }
+
+  .heat-stat span { color: var(--muted-2); font-size: 8.5px; }
+
+  .entropy-mini {
+    padding: 0 19px 16px;
+  }
+
+  .mini-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: .07em;
+  }
+
+  .mini-head b {
+    color: var(--green);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .entropy-mini svg {
+    display: block;
+    width: 100%;
+    height: 92px;
+    overflow: visible;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Bottom row                                                         */
+  /* ------------------------------------------------------------------ */
+  .grid-bottom {
+    display: grid;
+    grid-template-columns: 1.22fr 1fr 1.02fr;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .performance { padding-bottom: 12px; }
+
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 12px 19px 0;
+  }
+
+  .bar-row {
+    display: grid;
+    grid-template-columns: 34px 1fr 44px;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .bar-row .name { color: #c9c9c5; font-size: 10px; font-weight: 500; }
+  .bar-row .val { color: var(--muted); font-size: 9.5px; text-align: right; }
+
+  .bar-track {
+    height: 8px;
+    border-radius: 999px;
+    background: #2a2a2a;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #5c5c58, #8a8a85);
+  }
+
+  .bar-row.best .bar-fill {
+    background: linear-gradient(90deg, #7ccf4b, var(--green));
+    box-shadow: 0 0 14px rgba(184,242,122,.20);
+  }
+
+  .bar-row.best .name, .bar-row.best .val { color: var(--green); }
+
+  .outcomes-body {
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 18px 18px;
+  }
+
+  .donut {
+    position: relative;
+    width: 104px; height: 104px;
+    border-radius: 50%;
+    background: conic-gradient(
+      var(--green) 0 31%,
+      var(--blue) 31% 55%,
+      var(--orange) 55% 76%,
+      #3b3b3b 76% 100%
+    );
+  }
+
+  .donut::after {
+    content: "";
+    position: absolute;
+    inset: 18px;
+    border-radius: 50%;
+    background: #202020;
+  }
+
+  .donut-label {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    z-index: 1;
+  }
+
+  .donut-label strong { font-size: 17px; font-weight: 600; letter-spacing: -.04em; }
+  .donut-label span { display: block; color: var(--muted-2); font-size: 8px; margin-top: 1px; }
+
+  .outcome-list { display: flex; flex-direction: column; gap: 7px; }
+
+  .outcome-item {
+    display: flex; align-items: center; gap: 7px;
+    color: var(--muted); font-size: 9.5px;
+  }
+
+  .outcome-item .sw {
+    width: 7px; height: 7px; border-radius: 2px;
+    background: var(--green);
+  }
+
+  .outcome-item b { margin-left: auto; color: #d8d8d4; font-weight: 500; }
+
+  .log { padding-bottom: 10px; }
+
+  .log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 17px 0;
+  }
+
+  .log-item {
+    display: grid;
+    grid-template-columns: 8px 1fr auto;
+    gap: 8px;
+    align-items: start;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(255,255,255,.05);
+  }
+
+  .log-item:last-child { border-bottom: 0; }
+
+  .log-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    margin-top: 3px;
+    background: var(--green);
+  }
+
+  .log-dot.miss { background: #5a5a56; }
+  .log-dot.hit { background: var(--red); }
+  .log-dot.radar { background: var(--blue); }
+
+  .log-text { color: #c9c9c5; font-size: 9.5px; line-height: 1.4; }
+  .log-text span { color: var(--muted-2); }
+  .log-time { color: var(--muted-2); font-size: 8.5px; }
+
+  .footer-note {
+    color: #5f5f5b;
+    font-size: 9px;
+    text-align: right;
+    padding-right: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="assets/ship_light.png" alt="Battleship" />
+    </div>
+    <nav class="nav">
+      <button class="active" title="Overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 13h6V4H4v9Zm10 7h6v-9h-6v9ZM4 20h6v-4H4v4Zm10-13h6V4h-6v3Z"/></svg>
+      </button>
+      <button title="Battle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="1.6" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="10" cy="17" r="1.6" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button title="Agents">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5.5 20c.6-3.5 3-5.5 6.5-5.5s5.9 2 6.5 5.5"/></svg>
+      </button>
+      <button title="Analytics">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19V9m7 10V5m7 14v-7"/></svg>
+      </button>
+      <button title="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>
+      </button>
+      <div class="spacer"></div>
+      <div class="avatar">AI</div>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="title-block">
+        <h1>Overview</h1>
+        <p>Live engagement · seed 12345 · P2 vs E2</p>
+      </div>
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        Search agents, enemies, runs…
+      </div>
+      <div class="top-actions">
+        <div class="pill"><span class="dot"></span> Tracking · Mode A</div>
+        <button class="icon-btn" title="Notifications">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10 20h4"/></svg>
+        </button>
+        <button class="cta">New game</button>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi">
+        <div class="label">Turn <span class="tag">20% elapsed</span></div>
+        <div class="value">12 <small>/ 60</small></div>
+        <div class="sub">6 turns since first contact</div>
+        <svg class="spark" viewBox="0 0 84 32"><polyline points="0,27 12,24 24,25 36,20 48,21 60,16 72,14 84,10" fill="none" stroke="#b8f27a" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <div class="kpi">
+        <div class="label">Shells fired <span class="tag">−8</span></div>
+        <div class="value">27</div>
+        <div class="sub">vs 35 baseline average</div>
+        <svg class="spark" viewBox="0 0 84 32"><polyline points="0,8 12,12 24,10 36,17 48,15 60,22 72,20 84,26" fill="none" stroke="#7c9cff" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <div class="kpi">
+        <div class="label">Ship HP <span class="tag">critical</span></div>
+        <div class="value">2 <small>/ 3</small></div>
+        <div class="sub">one hit from sinking</div>
+        <svg class="spark" viewBox="0 0 84 32"><polyline points="0,10 12,10 24,10 36,17 48,17 60,24 72,24 84,24" fill="none" stroke="#ff8b45" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <div class="kpi">
+        <div class="label">Belief entropy <span class="tag">↓ 0.42</span></div>
+        <div class="value">1.84 <small>bits</small></div>
+        <div class="sub">uniform prior 8.49 bits</div>
+        <svg class="spark" viewBox="0 0 84 32"><polyline points="0,5 12,8 24,7 36,12 48,11 60,18 72,17 84,25" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+    </section>
+
+    <section class="grid-main">
+      <article class="card engagement">
+        <div class="card-head">
+          <div>
+            <h2>Live engagement</h2>
+            <p>Salvo history, reveal and radar contacts on the 10 × 10 board</p>
+          </div>
+          <div class="seg"><span class="on">Mode A</span><span>Mode B</span></div>
+        </div>
+        <div class="engagement-body">
+          <div class="board-wrap">
+            <div class="board-labels-y" id="labelsY"></div>
+            <div class="board" id="board"></div>
+            <div class="board-labels-x" id="labelsX"></div>
+          </div>
+          <div class="mission">
+            <div class="mission-top">
+              <div>
+                <div style="font-size:10px;color:var(--muted-2);text-transform:uppercase;letter-spacing:.08em">Agent</div>
+                <div style="font-size:21px;font-weight:600;letter-spacing:-.03em;margin-top:3px">P2 <span style="font-size:11px;color:var(--muted);font-weight:400">matched model</span></div>
+              </div>
+              <div class="status-pill"><span class="dot"></span> Locked on</div>
+            </div>
+            <div class="mission-grid">
+              <div class="metric"><div class="k">Enemy</div><div class="v">E2 · Cautious</div></div>
+              <div class="metric"><div class="k">Reveal p</div><div class="v">1 / 30</div></div>
+              <div class="metric"><div class="k">Last decision</div><div class="v">0.78 ms</div></div>
+              <div class="metric"><div class="k">Belief states</div><div class="v">360 valid</div></div>
+            </div>
+            <div class="ship-visual">
+              <img src="assets/ship_light.png" alt="Evading ship" />
+              <div class="ship-caption">Evading ship · hidden</div>
+            </div>
+            <div class="mission-foot">
+              <span>Salvo <b>[34, 45, 56]</b> · 1 hit</span>
+              <span>HP <b>2 / 3</b></span>
+              <span>Turn <b>12</b></span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card belief">
+        <div class="card-head">
+          <div>
+            <h2>Belief heatmap</h2>
+            <p>Marginal probability a cell holds the ship</p>
+          </div>
+          <div class="heat-stat"><strong>0.184</strong><span>max p</span></div>
+        </div>
+        <div class="belief-body">
+          <div class="heat-wrap">
+            <div class="heat-y" id="heatY"></div>
+            <div class="heat" id="heat"></div>
+            <div class="heat-x" id="heatX"></div>
+          </div>
+          <div class="heat-legend">
+            <div class="legend-title">Probability</div>
+            <div class="legend-bar"></div>
+            <div class="legend-scale"><span>0</span><span>0.18</span></div>
+            <div class="legend-note">
+              <b>P2</b> concentrates mass on the upper-right corridor after the last radar contact.
+              Entropy fell from <b>8.49</b> to <b>1.84</b> bits.
+            </div>
+            <div class="legend-note" style="color:var(--muted-2)">
+              Gold = reveal · Blue = radar · Red = hit
+            </div>
+          </div>
+        </div>
+        <div class="entropy-mini">
+          <div class="mini-head"><span>Entropy over turns</span><b>1.84 bits</b></div>
+          <svg viewBox="0 0 300 84" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="entropyFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#b8f27a" stop-opacity=".24"/>
+                <stop offset="100%" stop-color="#b8f27a" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g stroke="#2f2f2f" stroke-width="1">
+              <line x1="0" y1="12" x2="300" y2="12"/>
+              <line x1="0" y1="34" x2="300" y2="34"/>
+              <line x1="0" y1="56" x2="300" y2="56"/>
+              <line x1="0" y1="78" x2="300" y2="78"/>
+            </g>
+            <path d="M0,7 L27,15 L54,13 L82,25 L109,23 L136,36 L164,34 L191,47 L218,45 L245,56 L273,61 L300,69 L300,84 L0,84 Z" fill="url(#entropyFill)"/>
+            <polyline points="0,7 27,15 54,13 82,25 109,23 136,36 164,34 191,47 218,45 245,56 273,61 300,69" fill="none" stroke="#b8f27a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="300" cy="69" r="3.5" fill="#b8f27a"/>
+          </svg>
+        </div>
+      </article>
+    </section>
+
+    <section class="grid-bottom">
+      <article class="card performance">
+        <div class="card-head">
+          <div>
+            <h2>Agent performance</h2>
+            <p>Mean shells to sink · E2 · Mode A · 1,000 games</p>
+          </div>
+          <div class="seg"><span class="on">Shells</span><span>Turns</span></div>
+        </div>
+        <div class="bars">
+          <div class="bar-row"><span class="name">B1</span><div class="bar-track"><div class="bar-fill" style="width:82%"></div></div><span class="val">129.1</span></div>
+          <div class="bar-row"><span class="name">B2</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="val">158.0</span></div>
+          <div class="bar-row"><span class="name">P0</span><div class="bar-track"><div class="bar-fill" style="width:68%"></div></div><span class="val">106.7</span></div>
+          <div class="bar-row"><span class="name">P1</span><div class="bar-track"><div class="bar-fill" style="width:36%"></div></div><span class="val">55.9</span></div>
+          <div class="bar-row best"><span class="name">P2</span><div class="bar-track"><div class="bar-fill" style="width:15.5%"></div></div><span class="val">24.5</span></div>
+          <div class="bar-row"><span class="name">P3</span><div class="bar-track"><div class="bar-fill" style="width:16.3%"></div></div><span class="val">25.7</span></div>
+        </div>
+      </article>
+
+      <article class="card outcomes">
+        <div class="card-head">
+          <div>
+            <h2>Salvo outcomes</h2>
+            <p>Current run · 27 shells</p>
+          </div>
+        </div>
+        <div class="outcomes-body">
+          <div class="donut"><div class="donut-label"><div><strong>27</strong><span>shells</span></div></div></div>
+          <div class="outcome-list">
+            <div class="outcome-item"><span class="sw" style="background:var(--green)"></span> Misses <b>17</b></div>
+            <div class="outcome-item"><span class="sw" style="background:var(--blue)"></span> Radar <b>6</b></div>
+            <div class="outcome-item"><span class="sw" style="background:var(--orange)"></span> Hits <b>3</b></div>
+            <div class="outcome-item"><span class="sw" style="background:#3b3b3b"></span> Reveals <b>1</b></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card log">
+        <div class="card-head">
+          <div>
+            <h2>Recent turns</h2>
+            <p>Observation stream</p>
+          </div>
+        </div>
+        <div class="log-list">
+          <div class="log-item"><span class="log-dot hit"></span><div class="log-text">Salvo <b>[34, 45, 56]</b> · 1 hit<br><span>HP 2 / 3 · entropy 1.84</span></div><span class="log-time">now</span></div>
+          <div class="log-item"><span class="log-dot radar"></span><div class="log-text">Radar report <b>45</b><br><span>neighbour of true head</span></div><span class="log-time">−0.8 s</span></div>
+          <div class="log-item"><span class="log-dot miss"></span><div class="log-text">Salvo <b>[12, 23, 34]</b> · all miss<br><span>belief re-spread</span></div><span class="log-time">−1.6 s</span></div>
+          <div class="log-item"><span class="log-dot"></span><div class="log-text">Reveal · head <b>56</b>, tail <b>55</b><br><span>pre-move position</span></div><span class="log-time">−2.4 s</span></div>
+        </div>
+      </article>
+    </section>
+
+    <div class="footer-note">Battleship Command · Bayesian tracking dashboard · generated from results/</div>
+  </main>
+</div>
+
+<script>
+  // Board pattern: 0 unknown, 1 miss, 2 hit, 3 reveal, 4 radar, 5 ship.
+  const board = [
+    0,0,0,0,0,0,0,0,0,0,
+    0,1,0,0,0,0,0,0,0,0,
+    0,0,1,0,0,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,0,0,
+    0,0,0,0,1,0,0,0,0,0,
+    0,0,0,0,0,2,0,0,0,0,
+    0,0,0,0,0,0,2,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0
+  ];
+  // Add a reveal + radar + hidden ship for visual interest.
+  board[3 * 10 + 7] = 3;
+  board[4 * 10 + 8] = 3;
+  board[6 * 10 + 6] = 4;
+  board[7 * 10 + 7] = 5;
+  board[8 * 10 + 7] = 5;
+
+  const boardEl = document.getElementById('board');
+  const cls = ['', 'miss', 'hit', 'reveal', 'radar', 'ship'];
+  board.forEach(v => {
+    const d = document.createElement('div');
+    d.className = 'cell ' + (cls[v] || '');
+    boardEl.appendChild(d);
+  });
+
+  const labels = ['A','B','C','D','E','F','G','H','I','J'];
+  document.getElementById('labelsY').innerHTML = labels.map((l,i)=>`<span>${i+1}</span>`).join('');
+  document.getElementById('labelsX').innerHTML = labels.map(l=>`<span>${l}</span>`).join('');
+
+  // Heatmap: a hand-tuned gaussian-ish blob in the upper-right corridor.
+  const heat = document.getElementById('heat');
+  const centers = [[2.2,7.1,1.0],[3.1,7.8,0.85],[4.2,6.6,0.6],[1.3,8.2,0.5]];
+  for (let r=0; r<10; r++) {
+    for (let c=0; c<10; c++) {
+      let p = 0.012;
+      for (const [cr,cc,w] of centers) {
+        p += w * Math.exp(-((r-cr)**2 + (c-cc)**2) / 2.1);
+      }
+      p = Math.min(1, p);
+      const i = document.createElement('i');
+      // Dark blue -> teal -> green ramp.
+      const r0 = Math.round(22 + 160 * p);
+      const g0 = Math.round(36 + 190 * p);
+      const b0 = Math.round(58 + 30 * p);
+      i.style.background = `rgb(${r0},${g0},${b0})`;
+      i.style.opacity = 0.55 + 0.45 * p;
+      heat.appendChild(i);
+    }
+  }
+  document.getElementById('heatY').innerHTML = labels.map((_,i)=>`<span>${i+1}</span>`).join('');
+  document.getElementById('heatX').innerHTML = labels.map(l=>`<span>${l}</span>`).join('');
+</script>
+</body>
+</html>

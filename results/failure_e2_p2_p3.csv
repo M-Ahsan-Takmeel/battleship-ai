@@ -1,0 +1,5 @@
+agent,enemy,mode,n_games,mean_shells,success_rate,mean_turns,time_per_turn_ms
+P2,E2,A,1000,24.477,1,8.159,0.9200962999
+P2,E2,B,1000,9.039,1,3.013,1.121780105
+P3,E2,A,1000,25.68,1,8.56,0.7171413998
+P3,E2,B,1000,9.12,1,3.04,0.7320341766

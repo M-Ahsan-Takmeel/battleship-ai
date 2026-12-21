@@ -46,7 +46,8 @@ def test_effective_assumed_enemy() -> None:
         {"enemy": "E9"},
         {"agent": "X1"},
         {"assumed_enemy": "E7"},
-        {"p3_tolerance": -1e-3},
+        {"agent": "HMM", "agent_method": "bfs"},
+        {"agent": "SEARCH", "agent_method": "bogus"},
         {"seed": -1},
         {"allow_backward": 1},
     ],
@@ -57,8 +58,23 @@ def test_invalid_config_rejected(kwargs: dict) -> None:
 
 
 def test_parse_agents_arg() -> None:
-    assert parse_agents_arg("B1, b2,P2") == ["B1", "B2", "P2"]
+    assert parse_agents_arg("SEARCH, hmm,GA") == ["SEARCH", "HMM", "GA"]
     with pytest.raises(ValueError):
-        parse_agents_arg("B1,NOPE")
+        parse_agents_arg("SEARCH,NOPE")
     with pytest.raises(ValueError):
         parse_agents_arg(" , ")
+
+
+def test_default_roster_and_methods() -> None:
+    from battleship.config import AGENT_METHODS, AGENTS, BELIEF_AGENTS, DEFAULT_METHODS
+
+    assert Config().agent == "HMM"
+    assert len(AGENTS) == 9
+    assert BELIEF_AGENTS == ("BAYES", "HMM")
+    assert AGENT_METHODS["SEARCH"] == ("bfs", "dfs", "ucs", "astar")
+    assert AGENT_METHODS["GAME"] == ("minimax", "expectiminimax", "alphabeta")
+    assert DEFAULT_METHODS["SEARCH"] == "astar"
+    assert DEFAULT_METHODS["GAME"] == "alphabeta"
+    assert Config(agent="SEARCH").effective_method == "astar"
+    assert Config(agent="GAME", agent_method="minimax").effective_method == "minimax"
+    assert Config(agent="HMM").effective_method == ""

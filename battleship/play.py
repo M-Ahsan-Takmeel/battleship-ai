@@ -2,7 +2,7 @@
 
 Example
 -------
-``python -m battleship.play --agent P2 --enemy E1 --mode A --seed 3``
+``python -m battleship.play --agent HMM --enemy E1 --mode A --seed 3``
 
 Add ``--show-ship`` to display the hidden ship's current head/tail cells and
 heading after every turn.  The module contains no game logic: it builds a
@@ -146,8 +146,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="python -m battleship.play",
         description="Play one console game of Battleship against an evading ship.",
     )
-    parser.add_argument("--agent", choices=AGENTS, default="P2", help="agent to use (default P2)")
-    parser.add_argument("--assumed-enemy", choices=ENEMIES, default=None, help="override the model P2/P3 assumes")
+    parser.add_argument("--agent", choices=AGENTS, default="HMM", help="agent to use (default HMM)")
+    parser.add_argument(
+        "--assumed-enemy",
+        choices=ENEMIES,
+        default=None,
+        help="movement model assumed by the HMM agent (default: real enemy)",
+    )
+    parser.add_argument(
+        "--agent-method",
+        default="",
+        help="algorithm variant: SEARCH (bfs/dfs/ucs/astar) or GAME (minimax/expectiminimax/alphabeta)",
+    )
     parser.add_argument("--enemy", choices=ENEMIES, default="E1", help="real enemy model (default E1)")
     parser.add_argument("--mode", choices=("A", "B"), default="A", help="observation mode (default A)")
     parser.add_argument("--seed", type=int, default=3, help="random seed (default 3)")
@@ -162,7 +172,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="reveal probability, decimal or fraction (default 1/30)",
     )
     parser.add_argument("--radar-p", type=float, default=0.7, help="Mode-B radar accuracy (default 0.7)")
-    parser.add_argument("--p3-tolerance", type=float, default=0.05, help="P3 marginal tolerance (default 0.05)")
     parser.add_argument(
         "--allow-backward",
         action="store_true",
@@ -192,7 +201,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             agent=args.agent,
             enemy=args.enemy,
             assumed_enemy=args.assumed_enemy,
-            p3_tolerance=args.p3_tolerance,
+            agent_method=args.agent_method,
             seed=args.seed,
         )
     except (ValueError, TypeError) as exc:

@@ -7,13 +7,14 @@ Usage
 Experiments
 -----------
 Experiment 1
-    B1, B2, P0, P1, P2, P3 against E0, E1, E2 in Mode A and Mode B, plus the
-    mismatch matrix P2@E0 / P2@E1 / P2@E2 against every real enemy.
+    All nine syllabus agents (SEARCH, GAME, LP, BAYES, HMM, QL, CSP, LOGIC,
+    GA) against E0, E1, E2 in Mode A and Mode B, plus the HMM mismatch matrix
+    HMM@E0 / HMM@E1 / HMM@E2 against every real enemy.
 Experiment 2
     One-factor sweeps around the default configuration: ship HP 1..5,
     k = 1/3/5, radar accuracy, reveal probability, backward moves on/off and
     board size 8/10/12.  Also a spatial-cost growth table and a balanced
-    setting summary.
+    setting summary comparing the best sweep agent with the other agents.
 
 Seeding: game ``i`` of every setting uses ``SeedSequence([seed, i])`` with the
 base seed from ``--seed``.  All agents therefore face the same initial ship
@@ -53,7 +54,7 @@ from .metrics import summarise_setting
 from .transitions import get_tables, table_memory_bytes
 
 DEFAULT_SEED = 12345
-SWEEP_AGENTS: tuple[str, ...] = ("B1", "B2", "P2")
+SWEEP_AGENTS: tuple[str, ...] = ("HMM", "QL", "GA")
 
 #: Column order of the aggregate CSVs.
 AGGREGATE_COLUMNS: list[str] = [
@@ -123,8 +124,9 @@ class Task:
     sweep: str = ""
     sweep_value: str = ""
     sweep_value_num: float | None = None
-    agent: str = "P2"
-    assumed_enemy: str | None = None  # override of Config.assumed_enemy
+    agent: str = "HMM"
+    assumed_enemy: str | None = None  # override of Config.assumed_enemy (HMM)
+    agent_method: str = ""  # optional algorithm variant (SEARCH/GAME)
     enemy: str = "E1"
     mode: str = "A"
     n: int = 10
@@ -134,7 +136,6 @@ class Task:
     reveal_p: float = DEFAULT_REVEAL_P
     radar_p: float = 0.7
     allow_backward: bool = False
-    p3_tolerance: float = 0.05
     seed: int = DEFAULT_SEED
     n_games: int = 1000
     record_entropy: bool = False
@@ -154,23 +155,19 @@ class Task:
             agent=self.agent,
             enemy=self.enemy,
             assumed_enemy=self.assumed_enemy,
-            p3_tolerance=self.p3_tolerance,
+            agent_method=self.agent_method,
             seed=self.seed,
         )
 
     def label(self) -> str:
-        """Display label such as ``P2`` or ``P2@E1`` for mismatch rows."""
-        if self.agent in ("P2", "P3") and self.assumed_enemy is not None:
+        """Display label such as ``HMM`` or ``HMM@E1`` for mismatch rows."""
+        if self.agent == "HMM" and self.assumed_enemy is not None:
             return agent_label(self.agent, self.assumed_enemy, self.enemy)
         return self.agent
 
     def assumed_model(self, config: Config) -> str:
-        """Enemy model actually used by the agent (for the CSV report)."""
-        if self.agent == "P0":
-            return "none"
-        if self.agent == "P1":
-            return "E0"
-        if self.agent in ("P2", "P3"):
+        """Enemy model actually assumed by the agent (for the CSV report)."""
+        if self.agent == "HMM":
             return config.effective_assumed_enemy
         return ""
 
@@ -331,8 +328,8 @@ def write_csv(path: str | Path, rows: Iterable[dict[str, Any]], columns: Sequenc
 # ---------------------------------------------------------------------------
 # Task builders
 # ---------------------------------------------------------------------------
-def build_exp1_main_tasks(seed: int, games: int, p3_tolerance: float = 0.05) -> list[Task]:
-    """6 agents x 3 enemies x 2 modes = 36 settings."""
+def build_exp1_main_tasks(seed: int, games: int) -> list[Task]:
+    """9 agents x 3 enemies x 2 modes = 54 settings."""
     tasks: list[Task] = []
     for agent in AGENTS:
         for enemy in ENEMIES:
@@ -345,7 +342,6 @@ def build_exp1_main_tasks(seed: int, games: int, p3_tolerance: float = 0.05) -> 
                         mode=mode,
                         seed=seed,
                         n_games=games,
-                        p3_tolerance=p3_tolerance,
                         record_entropy=agent in BELIEF_AGENTS,
                         record_games=True,
                     )
@@ -353,8 +349,8 @@ def build_exp1_main_tasks(seed: int, games: int, p3_tolerance: float = 0.05) -> 
     return tasks
 
 
-def build_exp1_mismatch_tasks(seed: int, games: int, p3_tolerance: float = 0.05) -> list[Task]:
-    """P2 assuming E0/E1/E2 against each real E0/E1/E2, in both modes = 18."""
+def build_exp1_mismatch_tasks(seed: int, games: int) -> list[Task]:
+    """HMM assuming E0/E1/E2 against each real E0/E1/E2 in both modes = 18."""
     tasks: list[Task] = []
     for assumed in ENEMIES:
         for enemy in ENEMIES:
@@ -362,13 +358,12 @@ def build_exp1_mismatch_tasks(seed: int, games: int, p3_tolerance: float = 0.05)
                 tasks.append(
                     Task(
                         experiment="exp1_mismatch",
-                        agent="P2",
+                        agent="HMM",
                         assumed_enemy=assumed,
                         enemy=enemy,
                         mode=mode,
                         seed=seed,
                         n_games=games,
-                        p3_tolerance=p3_tolerance,
                         record_games=True,
                     )
                 )
@@ -415,9 +410,9 @@ def sweep_definitions() -> list[tuple[str, list[tuple[str, float, dict[str, Any]
 
 
 def build_exp2_tasks(
-    seed: int, games: int, agents: Sequence[str] = SWEEP_AGENTS, p3_tolerance: float = 0.05
+    seed: int, games: int, agents: Sequence[str] = SWEEP_AGENTS
 ) -> list[Task]:
-    """Sweeps over agents x enemies for every sweep point (9 settings each)."""
+    """Sweeps over agents x enemies for every sweep point."""
     tasks: list[Task] = []
     for sweep, points in sweep_definitions():
         for label, numeric, overrides in points:
@@ -436,7 +431,6 @@ def build_exp2_tasks(
                             mode=mode,
                             seed=seed,
                             n_games=games,
-                            p3_tolerance=p3_tolerance,
                             record_entropy=False,
                             record_games=False,
                             **overrides,
@@ -445,9 +439,7 @@ def build_exp2_tasks(
     return tasks
 
 
-def build_reveal_failure_tasks(
-    seed: int, games: int, assume_enemy: str = "E2", p3_tolerance: float = 0.05
-) -> list[Task]:
+def build_reveal_failure_tasks(seed: int, games: int) -> list[Task]:
     """reveal_p = 0 runs for all agents (the 1/30 side comes from Exp 1)."""
     tasks: list[Task] = []
     for agent in AGENTS:
@@ -461,7 +453,6 @@ def build_reveal_failure_tasks(
                     reveal_p=0.0,
                     seed=seed,
                     n_games=games,
-                    p3_tolerance=p3_tolerance,
                     record_games=False,
                 )
             )
@@ -509,14 +500,11 @@ BALANCED_COLUMNS = [
     "sweep_value",
     "sweep_value_num",
     "mode",
-    "p2_mean_shells",
-    "p2_mean_turns",
-    "p2_success_rate",
-    "b1_mean_shells",
-    "b2_mean_shells",
-    "baseline_best_agent",
-    "baseline_best_mean_shells",
-    "baseline_best_success_rate",
+    "best_agent",
+    "best_mean_shells",
+    "best_mean_turns",
+    "best_success_rate",
+    "average_other_shells",
     "improvement",
     "score",
     "qualifies",
@@ -524,27 +512,25 @@ BALANCED_COLUMNS = [
 ]
 
 
-def _mean_over_enemies(
+def _mean_for_agent(
     rows: Sequence[dict[str, Any]], agent: str, metric: str
 ) -> float:
-    values = [
-        float(r[metric]) for r in rows if r["agent"] == agent
-    ]
+    values = [float(r[metric]) for r in rows if r["agent"] == agent]
     return float(np.mean(values)) if values else float("nan")
 
 
 def build_balanced_summary(sweep_rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Rank sweep points by a transparent "best-balanced" criterion.
+    """Rank sweep points by a transparent "best agent vs the rest" criterion.
 
-    For each sweep value, averages over real enemies E0/E1/E2 and compares the
-    matched belief agent P2 with the better of the two baselines B1/B2.
+    For each sweep value the rows are averaged over enemies for every agent.
+    The best agent is the one with the lowest mean shells.
 
-    * ``improvement = 1 - P2_shells / best_baseline_shells`` (higher is better)
-    * ``score = improvement * min(1, P2_mean_turns / 10)``: rewards a clear
+    * ``improvement = 1 - best_shells / average_other_shells`` (higher is better)
+    * ``score = improvement * min(1, best_turns / 10)`` rewards a clear
       advantage while penalising trivially short games.
-    * ``qualifies`` requires P2 to win at least 90 % of games, to keep games
-      non-trivial (mean turns >= 8), the best baseline not to be trivially
-      successful (success rate <= 0.97) and improvement >= 15 %.
+    * ``qualifies`` requires the best agent to win at least 90 % of games,
+      keep games non-trivial (mean turns >= 8) and beat the other sweep agents
+      by at least 10 %.
 
     Within each sweep the qualifying point with the highest score is marked
     ``selected``.
@@ -557,25 +543,30 @@ def build_balanced_summary(sweep_rows: Sequence[dict[str, Any]]) -> list[dict[st
     summary: list[dict[str, Any]] = []
     for (sweep, value), rows in groups.items():
         mode = str(rows[0]["mode"])
-        numeric = float(rows[0]["sweep_value_num"]) if rows[0]["sweep_value_num"] != "" else float("nan")
-        p2_shells = _mean_over_enemies(rows, "P2", "mean_shells")
-        p2_turns = _mean_over_enemies(rows, "P2", "mean_turns")
-        p2_success = _mean_over_enemies(rows, "P2", "success_rate")
-        b1_shells = _mean_over_enemies(rows, "B1", "mean_shells")
-        b2_shells = _mean_over_enemies(rows, "B2", "mean_shells")
-        b1_success = _mean_over_enemies(rows, "B1", "success_rate")
-        b2_success = _mean_over_enemies(rows, "B2", "success_rate")
-        if b1_shells <= b2_shells:
-            base_agent, base_shells, base_success = "B1", b1_shells, b1_success
-        else:
-            base_agent, base_shells, base_success = "B2", b2_shells, b2_success
-        improvement = 1.0 - p2_shells / base_shells if base_shells > 0 else 0.0
-        score = improvement * min(1.0, p2_turns / 10.0)
+        numeric = (
+            float(rows[0]["sweep_value_num"])
+            if rows[0]["sweep_value_num"] != ""
+            else float("nan")
+        )
+        agents = sorted({str(r["agent"]) for r in rows})
+        stats = {
+            agent: {
+                "shells": _mean_for_agent(rows, agent, "mean_shells"),
+                "turns": _mean_for_agent(rows, agent, "mean_turns"),
+                "success": _mean_for_agent(rows, agent, "success_rate"),
+            }
+            for agent in agents
+        }
+        best_agent = min(agents, key=lambda a: stats[a]["shells"])
+        best = stats[best_agent]
+        others = [stats[a] for a in agents if a != best_agent]
+        other_shells = float(np.mean([o["shells"] for o in others])) if others else best["shells"]
+        improvement = 1.0 - best["shells"] / other_shells if other_shells > 0 else 0.0
+        score = improvement * min(1.0, best["turns"] / 10.0)
         qualifies = bool(
-            p2_success >= 0.90
-            and p2_turns >= 8.0
-            and base_success <= 0.97
-            and improvement >= 0.15
+            best["success"] >= 0.90
+            and best["turns"] >= 8.0
+            and improvement >= 0.10
         )
         summary.append(
             {
@@ -583,14 +574,11 @@ def build_balanced_summary(sweep_rows: Sequence[dict[str, Any]]) -> list[dict[st
                 "sweep_value": value,
                 "sweep_value_num": numeric,
                 "mode": mode,
-                "p2_mean_shells": p2_shells,
-                "p2_mean_turns": p2_turns,
-                "p2_success_rate": p2_success,
-                "b1_mean_shells": b1_shells,
-                "b2_mean_shells": b2_shells,
-                "baseline_best_agent": base_agent,
-                "baseline_best_mean_shells": base_shells,
-                "baseline_best_success_rate": base_success,
+                "best_agent": best_agent,
+                "best_mean_shells": best["shells"],
+                "best_mean_turns": best["turns"],
+                "best_success_rate": best["success"],
+                "average_other_shells": other_shells,
                 "improvement": improvement,
                 "score": score,
                 "qualifies": qualifies,
@@ -635,11 +623,11 @@ def compute_spatial_cost(
     games_per_size: int = 120,
     verbose: bool = True,
 ) -> list[dict[str, Any]]:
-    """Measure table memory and P2 decision time for growing boards (P2 vs E1)."""
+    """Measure table memory and HMM decision time for growing boards (HMM vs E1)."""
     rows: list[dict[str, Any]] = []
     for n in board_sizes:
         cfg = Config(
-            n=n, k=3, ship_hp=3, max_turns=60, mode="A", agent="P2", enemy="E1", seed=seed
+            n=n, k=3, ship_hp=3, max_turns=60, mode="A", agent="HMM", enemy="E1", seed=seed
         )
         tables = get_tables(n, cfg.allow_backward)
         transition_bytes = int(
@@ -696,7 +684,7 @@ def _print_top_rows(rows: Sequence[dict[str, Any]], label: str, limit: int = 5) 
     print(f"\n{label}")
     for r in rows[:limit]:
         print(
-            f"  {r['agent_label']:6s} vs {r['enemy']} {r['mode']} "
+            f"  {r['agent_label']:8s} vs {r['enemy']} {r['mode']} "
             f"shells={float(r['mean_shells']):6.1f} "
             f"success={float(r['success_rate']):.3f} "
             f"turns={float(r['mean_turns']):5.1f}"
@@ -725,7 +713,7 @@ def run_experiments(args: argparse.Namespace) -> None:
 
     # ---------------- Experiment 1 ----------------
     if only in ("all", "exp1"):
-        main_tasks = build_exp1_main_tasks(seed, games, args.p3_tolerance)
+        main_tasks = build_exp1_main_tasks(seed, games)
         main_results = run_tasks(main_tasks, workers, "exp1-main", verbose=not args.quiet)
         exp1_main_rows = [res["row"] for res in main_results]
         write_csv(out_dir / "exp1_main.csv", exp1_main_rows, AGGREGATE_COLUMNS)
@@ -738,7 +726,7 @@ def run_experiments(args: argparse.Namespace) -> None:
             if res["per_game"]
             for row in res["per_game"]
         ]
-        mismatch_tasks = build_exp1_mismatch_tasks(seed, games, args.p3_tolerance)
+        mismatch_tasks = build_exp1_mismatch_tasks(seed, games)
         mismatch_results = run_tasks(
             mismatch_tasks, workers, "exp1-mismatch", verbose=not args.quiet
         )
@@ -757,7 +745,7 @@ def run_experiments(args: argparse.Namespace) -> None:
 
     # ---------------- Experiment 2 ----------------
     if only in ("all", "exp2"):
-        sweep_tasks = build_exp2_tasks(seed, sweep_games, SWEEP_AGENTS, args.p3_tolerance)
+        sweep_tasks = build_exp2_tasks(seed, sweep_games, SWEEP_AGENTS)
         sweep_results = run_tasks(sweep_tasks, workers, "exp2-sweep", verbose=not args.quiet)
         sweep_rows = [res["row"] for res in sweep_results]
         write_csv(out_dir / "exp2_sweeps.csv", sweep_rows, AGGREGATE_COLUMNS)
@@ -772,11 +760,10 @@ def run_experiments(args: argparse.Namespace) -> None:
         for r in chosen:
             print(
                 f"  selected {r['sweep']}={r['sweep_value']} ({r['mode']}): "
-                f"P2 shells={float(r['p2_mean_shells']):.1f}, "
-                f"best baseline={float(r['baseline_best_mean_shells']):.1f} "
-                f"({r['baseline_best_agent']}), "
+                f"best {r['best_agent']} shells={float(r['best_mean_shells']):.1f}, "
+                f"avg other={float(r['average_other_shells']):.1f}, "
                 f"improvement={float(r['improvement']) * 100:.1f}%, "
-                f"P2 turns={float(r['p2_mean_turns']):.1f}",
+                f"{r['best_agent']} turns={float(r['best_mean_turns']):.1f}",
                 flush=True,
             )
 
@@ -832,12 +819,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=("all", "exp1", "exp2", "spatial"),
         default="all",
         help="run only one part (default: all)",
-    )
-    parser.add_argument(
-        "--p3-tolerance",
-        type=float,
-        default=0.05,
-        help="P3 nearly-equal marginal tolerance (default: 0.05)",
     )
     parser.add_argument("--skip-plots", action="store_true", help="do not make figures")
     parser.add_argument("--quiet", action="store_true", help="less progress output")

@@ -6,15 +6,13 @@ Usage
 
 The script produces four focused analyses (all headless):
 
-1. **Wrong assumed model** - the P2 mismatch matrix from Experiment 1
-   (``P2@E0/E1/E2`` against the three real enemies).
-2. **E2 vs P2 vs P3** - matched P2 versus tolerant P3 against the hardest
-   enemy, including a sweep over P3's marginal tolerance.
+1. **Wrong assumed model** - the HMM mismatch matrix from Experiment 1
+   (``HMM@E0/E1/E2`` against the three real enemies).
+2. **HMM movement models vs E2** - compares the HMM assumptions against the
+   hardest enemy, showing the cost of a wrong model.
 3. **Belief entropy after repeated misses (Mode A)** - mean belief entropy
-   after 1, 2, ... consecutive miss turns for all belief agents P0-P3 against
-   E2 with ``reveal_p = 0`` (to isolate misses); shows P1 drifting back
-   towards uniform, P2/P3 settling on a ~80 % plateau and P0 losing entropy
-   to elimination until a reset.
+   after 1, 2, ... consecutive miss turns for the two belief agents (BAYES and
+   HMM) against E2 with ``reveal_p = 0`` to isolate misses.
 4. **Reveal help per agent** - paired comparison of ``reveal_p = 0`` versus
    the default 1-in-30 reveal for every agent x enemy (Mode A), with a 95 %
    confidence interval on the per-game shell saving.
@@ -37,8 +35,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from .agents import make_agent
-from .config import AGENTS, DEFAULT_REVEAL_P, ENEMIES, Config
+from .config import AGENTS, BELIEF_AGENTS, DEFAULT_REVEAL_P, ENEMIES, Config
 from .experiments import (
     AGGREGATE_COLUMNS,
     DEFAULT_SEED,
@@ -50,6 +47,7 @@ from .experiments import (
 )
 from .match import Match
 from .metrics import mean_ci95
+
 
 # ---------------------------------------------------------------------------
 # CSV helpers
@@ -69,7 +67,7 @@ def _f(value: Any) -> float:
 
 
 # ---------------------------------------------------------------------------
-# 1) Wrong assumed model
+# 1) Wrong assumed model (HMM)
 # ---------------------------------------------------------------------------
 MISMATCH_COLUMNS = [
     "mode",
@@ -88,7 +86,7 @@ MISMATCH_COLUMNS = [
 def analyse_mismatch(
     mismatch_rows: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Compare every assumed model with the matched P2 row of the same enemy."""
+    """Compare every HMM assumed model with the matched row of the same enemy."""
     def lookup(mode: str, assumed: str, enemy: str) -> dict[str, Any] | None:
         for r in mismatch_rows:
             if (
@@ -131,115 +129,76 @@ def analyse_mismatch(
 
 
 # ---------------------------------------------------------------------------
-# 2) P2 vs P3 and the tolerance sweep
+# 2) HMM movement-model comparison against E2
 # ---------------------------------------------------------------------------
-P3_TOLERANCE_COLUMNS = [
-    "agent",
-    "p3_tolerance",
+HMM_MODEL_COLUMNS = [
+    "agent_label",
+    "assumed_model",
     "enemy",
     "mode",
     "n_games",
     "mean_shells",
-    "std_shells",
     "success_rate",
     "mean_turns",
     "time_per_turn_ms",
 ]
 
 
-def build_tolerance_tasks(
-    seed: int, games: int, enemy: str = "E2", mode: str = "A"
-) -> list[Task]:
-    """P3 at five tolerances plus P2 as the zero-tolerance reference."""
-    tasks: list[Task] = []
-    tasks.append(
-        Task(
-            experiment="failure_p3_tolerance",
-            sweep="p3_tolerance",
-            sweep_value="P2 (exact ties)",
-            sweep_value_num=0.0,
-            agent="P2",
-            enemy=enemy,
-            mode=mode,
-            p3_tolerance=0.0,
-            seed=seed,
-            n_games=games,
-        )
-    )
-    for tol in (0.0, 0.01, 0.05, 0.1, 0.2):
-        tasks.append(
-            Task(
-                experiment="failure_p3_tolerance",
-                sweep="p3_tolerance",
-                sweep_value=f"{tol:g}",
-                sweep_value_num=tol,
-                agent="P3",
-                enemy=enemy,
-                mode=mode,
-                p3_tolerance=tol,
-                seed=seed,
-                n_games=games,
-            )
-        )
-    return tasks
-
-
-def tolerance_rows_from_results(
-    tasks: Sequence[Task], results: Sequence[dict[str, Any]]
+def analyse_hmm_models(
+    mismatch_rows: Sequence[dict[str, Any]],
+    main_rows: Sequence[dict[str, Any]],
+    enemy: str = "E2",
 ) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for task, result in zip(tasks, results):
-        row = result["row"]
-        rows.append(
+    """Rows comparing every HMM assumed model against a fixed enemy."""
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in mismatch_rows:
+        if str(row.get("enemy")) != enemy:
+            continue
+        mode = str(row.get("mode", "A"))
+        assumed = str(row.get("assumed_model", enemy))
+        if (assumed, mode) in seen:
+            continue
+        seen.add((assumed, mode))
+        label = "HMM" if assumed == enemy else f"HMM@{assumed}"
+        out.append(
             {
-                "agent": task.agent,
-                "p3_tolerance": task.p3_tolerance,
-                "enemy": task.enemy,
-                "mode": task.mode,
-                "n_games": row["n_games"],
-                "mean_shells": row["mean_shells"],
-                "std_shells": row["std_shells"],
-                "success_rate": row["success_rate"],
-                "mean_turns": row["mean_turns"],
-                "time_per_turn_ms": row["time_per_turn_ms"],
+                "agent_label": label,
+                "assumed_model": assumed,
+                "enemy": enemy,
+                "mode": mode,
+                "n_games": row.get("n_games", ""),
+                "mean_shells": _f(row["mean_shells"]),
+                "success_rate": _f(row["success_rate"]),
+                "mean_turns": _f(row["mean_turns"]),
+                "time_per_turn_ms": _f(row["time_per_turn_ms"]),
             }
         )
-    return rows
-
-
-def analyse_e2_p2_p3(
-    main_rows: Sequence[dict[str, Any]],
-    tolerance_rows: Sequence[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """P2 vs P3 vs E2 rows from main results enriched with tolerance facts."""
-    out: list[dict[str, Any]] = []
-    p2_tol = [
-        _f(r["mean_shells"])
-        for r in tolerance_rows
-        if r["agent"] == "P2"
-    ]
-    for agent in ("P2", "P3"):
-        for mode in ("A", "B"):
-            for r in main_rows:
-                if (
-                    r.get("experiment") == "exp1_main"
-                    and r.get("agent") == agent
-                    and r.get("enemy") == "E2"
-                    and r.get("mode") == mode
-                ):
-                    out.append(
-                        {
-                            "agent": agent,
-                            "enemy": "E2",
-                            "mode": mode,
-                            "n_games": r.get("n_games", ""),
-                            "mean_shells": _f(r["mean_shells"]),
-                            "success_rate": _f(r["success_rate"]),
-                            "mean_turns": _f(r["mean_turns"]),
-                            "time_per_turn_ms": _f(r["time_per_turn_ms"]),
-                        }
-                    )
-    del p2_tol
+    if not any(r["assumed_model"] == enemy for r in out):
+        for row in main_rows:
+            if (
+                row.get("experiment") == "exp1_main"
+                and row.get("agent") == "HMM"
+                and row.get("enemy") == enemy
+            ):
+                mode = str(row.get("mode", "A"))
+                if (enemy, mode) in seen:
+                    continue
+                seen.add((enemy, mode))
+                out.append(
+                    {
+                        "agent_label": "HMM",
+                        "assumed_model": enemy,
+                        "enemy": enemy,
+                        "mode": mode,
+                        "n_games": row.get("n_games", ""),
+                        "mean_shells": _f(row["mean_shells"]),
+                        "success_rate": _f(row["success_rate"]),
+                        "mean_turns": _f(row["mean_turns"]),
+                        "time_per_turn_ms": _f(row["time_per_turn_ms"]),
+                    }
+                )
+    out.sort(key=lambda r: (r["mode"], r["assumed_model"]))
     return out
 
 
@@ -267,7 +226,7 @@ def simulate_entropy_after_misses(
     config: Config,
     games: int,
     seed: int,
-    agent: str = "P2",
+    agent: str = "HMM",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Track belief entropy after 1, 2, ... consecutive zero-damage turns.
 
@@ -451,8 +410,7 @@ def build_reveal_help_rows(
 # ---------------------------------------------------------------------------
 def build_report_text(
     mismatch: Sequence[dict[str, Any]],
-    e2_rows: Sequence[dict[str, Any]],
-    tolerance_rows: Sequence[dict[str, Any]],
+    hmm_rows: Sequence[dict[str, Any]],
     streak_rows: Sequence[dict[str, Any]],
     reveal_rows: Sequence[dict[str, Any]],
     games: int,
@@ -463,36 +421,28 @@ def build_report_text(
     lines.append("")
 
     # 1) mismatch
-    lines.append("1) Wrong assumed movement model (P2@assumed vs real enemy, Mode A)")
+    lines.append("1) Wrong assumed movement model (HMM@assumed vs real enemy, Mode A)")
     for row in mismatch:
         if row["mode"] != "A":
             continue
         marker = "matched" if row["matched"] else "MISMATCH"
         lines.append(
-            f"   P2@{row['assumed_model']} vs {row['enemy']}: "
+            f"   HMM@{row['assumed_model']} vs {row['enemy']}: "
             f"{row['mean_shells']:.1f} shells "
             f"(+{row['extra_shells']:.1f} vs matched, "
             f"success {row['success_rate']:.3f}) [{marker}]"
         )
     lines.append("")
 
-    # 2) P2 vs P3 vs E2
-    lines.append("2) E2 vs P2 vs P3 (Mode A unless noted)")
-    for row in e2_rows:
+    # 2) HMM movement models vs E2
+    lines.append("2) HMM movement models vs E2 (matched vs wrong assumptions)")
+    for row in hmm_rows:
         lines.append(
-            f"   {row['agent']} vs E2 Mode {row['mode']}: "
+            f"   {row['agent_label']} vs E2 Mode {row['mode']}: "
             f"{row['mean_shells']:.1f} shells, "
             f"success {row['success_rate']:.3f}, "
             f"turns {row['mean_turns']:.1f}"
         )
-    if tolerance_rows:
-        lines.append("   P3 tolerance sweep vs E2 (Mode A):")
-        for row in tolerance_rows:
-            lines.append(
-                f"     {row['agent']} tol={float(row['p3_tolerance']):g}: "
-                f"{float(row['mean_shells']):.1f} shells, "
-                f"success {float(row['success_rate']):.3f}"
-            )
     lines.append("")
 
     # 3) entropy vs miss streak
@@ -523,11 +473,10 @@ def build_report_text(
                 f"({100.0 * float(last['mean_entropy']) / uniform:.0f}% of uniform)"
             )
         lines.append(
-            "   Reading: with the uniform random-motion model (P1) consecutive "
-            "misses let entropy drift back towards uniform (the prediction step "
-            "re-spreads mass faster than misses remove it); the matched P2/P3 "
-            "models settle on a high-entropy plateau (~80% of uniform), and P0 "
-            "(no prediction) loses entropy to misses until a full reset."
+            "   Reading: BAYES is a measurement-only Bayesian filter, so repeated "
+            "misses shrink the belief and lower its entropy; HMM adds a forward "
+            "prediction step, so each turn re-spreads probability over the "
+            "reachable next states and keeps more entropy alive."
         )
     else:
         lines.append("   (no data)")
@@ -587,20 +536,12 @@ def run_failure_analysis(args: argparse.Namespace) -> None:
     write_csv(out_dir / "failure_mismatch.csv", mismatch, MISMATCH_COLUMNS)
     print(f"[failure] mismatch analysis rows: {len(mismatch)}", flush=True)
 
-    # 2) P2 vs P3 vs E2 + tolerance sweep
-    tol_tasks = build_tolerance_tasks(seed, games)
-    tol_results = run_tasks(tol_tasks, workers, "failure-tolerance", verbose=not args.quiet)
-    tolerance_rows = tolerance_rows_from_results(tol_tasks, tol_results)
-    write_csv(out_dir / "p3_tolerance_sweep.csv", tolerance_rows, P3_TOLERANCE_COLUMNS)
-    e2_rows = analyse_e2_p2_p3(main_rows, tolerance_rows)
-    write_csv(
-        out_dir / "failure_e2_p2_p3.csv",
-        e2_rows,
-        ["agent", "enemy", "mode", "n_games", "mean_shells", "success_rate", "mean_turns", "time_per_turn_ms"],
-    )
-    print(f"[failure] tolerance sweep rows: {len(tolerance_rows)}", flush=True)
+    # 2) HMM movement models vs E2
+    hmm_rows = analyse_hmm_models(mismatch_rows, main_rows, enemy="E2")
+    write_csv(out_dir / "failure_hmm_models.csv", hmm_rows, HMM_MODEL_COLUMNS)
+    print(f"[failure] HMM model comparison rows: {len(hmm_rows)}", flush=True)
 
-    # 3) entropy after repeated misses (all belief agents vs E2, Mode A).
+    # 3) entropy after repeated misses (belief agents vs E2, Mode A).
     # reveal_p=0 isolates the effect of consecutive misses: a reveal would
     # collapse the belief for a single state and blur the streak signal.
     all_streaks: list[dict[str, Any]] = []
@@ -615,7 +556,7 @@ def run_failure_analysis(args: argparse.Namespace) -> None:
         reveal_p=0.0,
         seed=seed,
     )
-    for agent in ("P0", "P1", "P2", "P3"):
+    for agent in BELIEF_AGENTS:
         print(f"[failure] entropy-vs-miss-streak simulation: {agent} vs E2", flush=True)
         streak_rows, per_game = simulate_entropy_after_misses(
             base_cfg, games, seed, agent=agent
@@ -641,14 +582,11 @@ def run_failure_analysis(args: argparse.Namespace) -> None:
     for maker in (
         plots.plot_reveal_help,
         plots.plot_entropy_miss_streaks,
-        plots.plot_p3_tolerance,
         plots.plot_mismatch_matrix,
     ):
         maker(out_dir)
 
-    text = build_report_text(
-        mismatch, e2_rows, tolerance_rows, all_streaks, reveal_rows, games
-    )
+    text = build_report_text(mismatch, hmm_rows, all_streaks, reveal_rows, games)
     (out_dir / "failure_analysis.txt").write_text(text, encoding="utf-8")
     print(text)
     print(f"[failure] finished in {time.perf_counter() - t0:.1f}s", flush=True)

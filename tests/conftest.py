@@ -18,4 +18,4 @@ from battleship.config import Config  # noqa: E402
 @pytest.fixture
 def default_config() -> Config:
     """A small, cheap configuration used across tests."""
-    return Config(n=6, k=2, ship_hp=3, max_turns=30, agent="B1", enemy="E0", seed=7)
+    return Config(n=6, k=2, ship_hp=3, max_turns=30, agent="HMM", enemy="E0", seed=7)

@@ -41,7 +41,7 @@ def test_render_board_unshot_miss_hit_and_ship() -> None:
 
 def test_run_console_prints_boards_summary_and_respects_show_ship() -> None:
     cfg = Config(
-        n=6, k=2, ship_hp=2, max_turns=12, agent="P2", enemy="E1", mode="A", seed=3
+        n=6, k=2, ship_hp=2, max_turns=12, agent="HMM", enemy="E1", mode="A", seed=3
     )
     buffer = io.StringIO()
     match = run_console(cfg, show_ship=False, out=buffer)
@@ -52,7 +52,7 @@ def test_run_console_prints_boards_summary_and_respects_show_ship() -> None:
     assert "Turns:" in text and "Shells:" in text
     assert "ship:" not in text  # hidden unless --show-ship
     assert match.game.done
-    # Belief entropy summary is printed for P2.
+    # Belief entropy summary is printed for HMM.
     assert "Belief entropy:" in text
 
     buffer2 = io.StringIO()
@@ -63,7 +63,7 @@ def test_run_console_prints_boards_summary_and_respects_show_ship() -> None:
 
 
 def test_format_turn_line_marks_hits_reveal_and_radar() -> None:
-    cfg = Config(n=5, k=2, ship_hp=3, max_turns=5, agent="B1", enemy="E0", mode="B", seed=1)
+    cfg = Config(n=5, k=2, ship_hp=3, max_turns=5, agent="HMM", enemy="E0", mode="B", seed=1)
     from battleship.match import Match
 
     match = Match(cfg)
@@ -101,7 +101,7 @@ def test_console_main_runs_with_default_cli() -> None:
     rc = main(
         [
             "--agent",
-            "P2",
+            "HMM",
             "--enemy",
             "E1",
             "--mode",
@@ -129,7 +129,7 @@ def test_console_module_subprocess() -> None:
             "-m",
             "battleship.play",
             "--agent",
-            "P2",
+            "HMM",
             "--enemy",
             "E1",
             "--mode",

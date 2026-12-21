@@ -1,19 +1,24 @@
 # Battleship AI with an Evading Enemy Ship
 
 A complete, reproducible Python project for hunting a hidden 2-cell ship that
-evades after every salvo.  The project contains:
+evades after every salvo.  The project is organised around the **nine AI
+course topics**, with one clearly named firing agent per topic:
 
-* a **headless game engine** (pure rules, RNG streams, no GUI coupling),
+* a **headless game engine** (pure rules, independent RNG streams, no GUI
+  coupling),
 * **three enemy movement models** (`E0`, `E1`, `E2`) sharing one action
   probability function with the agents' belief filter,
-* **six firing agents**: two baselines (`B1`, `B2`) and four Bayesian
-  belief-tracking agents (`P0`, `P1`, `P2`, `P3`),
+* **nine syllabus agents** — `SEARCH`, `GAME`, `LP`, `BAYES`, `HMM`, `QL`,
+  `CSP`, `LOGIC`, `GA` — each in its own small, readable module,
 * a **multiprocessing experiment runner** producing CSV tables and figures,
-* a **failure-analysis script** (wrong assumed model, P2 vs P3, belief
-  collapse after repeated misses, value of the rare reveal),
-* a **Tkinter GUI** restyled as a dark command-centre dashboard (board, belief
-  heatmap, live entropy chart, human play mode, ship logo from the supplied
-  artwork) and a **console demo**.
+* a **failure-analysis script** (wrong assumed model, HMM movement models,
+  belief collapse after repeated misses, value of the rare reveal),
+* a **bright high-contrast Tkinter GUI** designed for projectors (large
+  readable grid, symbol + label cues, belief heatmap, live entropy chart,
+  agent cards with week/topic badges, Settings drawer) and a **console demo**.
+
+See [`docs/course_mapping.md`](docs/course_mapping.md) for the detailed
+week-by-week mapping of each agent to the syllabus.
 
 Every tunable parameter lives in the frozen dataclass
 `battleship.config.Config`, shared by the CLI, the experiment runner and the
@@ -26,7 +31,8 @@ GUI.
 Requirements: Python 3.10+ (developed on 3.13), `numpy`, `matplotlib`,
 `pytest`; Tkinter for the GUI only.  Pillow is optional and only used to scale
 the ship PNG logo smoothly (Tk falls back to `tk.PhotoImage` when Pillow is
-absent).
+absent).  The LP agent uses its own pure-Python simplex solver — **SciPy is not
+required**.
 
 ```bash
 pip install -r requirements.txt
@@ -51,7 +57,18 @@ battleship/
   transitions.py       vectorised O(n^2)-state transition tables (cached, read-only)
   enemies.py           shared action_probabilities(), belief propagation, radar
   game.py              headless Game engine + TurnOutcome / Observation + RNG streams
-  agents.py            B1, B2, P0, P1, P2, P3 + belief helpers + make_agent()
+  agent_base.py        Agent interface + belief helpers + top-k cell selection
+  search_agent.py      SEARCH — BFS / DFS / UCS / A*
+  game_theory_agent.py GAME   — Minimax / Expectiminimax / Alpha-Beta
+  simplex.py           pure-Python simplex solver for zero-sum games
+  lp_agent.py          LP     — mixed strategy via simplex
+  bayes_agent.py       BAYES  — Bayesian network / Bayes filter (no prediction)
+  hmm_agent.py         HMM    — HMM forward filtering (Bayes + prediction)
+  qlearning_agent.py   QL     — MDP + tabular Q-learning over four tactics
+  csp_agent.py         CSP    — AC-3 + backtracking with MRV and LCV
+  logic_agent.py       LOGIC  — propositional CNF KB + DPLL entailment
+  ga_agent.py          GA     — genetic algorithm evolving a cell-heuristic
+  agents.py            make_agent() factory + parse_agent_spec() + exports
   match.py             Match coordinator (game + agent + timing) and play_game()
   metrics.py           mean/std/95% CI, Wilson interval, entropy, summaries
   experiments.py       multiprocessing runner for Experiments 1 & 2 (CSV/plots)
@@ -60,16 +77,18 @@ battleship/
   play.py              console demo  (python -m battleship.play ...)
   gui.py               Tkinter GUI  (python -m battleship.gui)
 tests/                 pytest suite (engine, agents, experiments, GUI, console)
-results/               generated CSVs, PNG figures, failure_analysis.txt
+results/               generated CSVs, PNG figures, failure_analysis.txt,
+                       ga_genome.json, q_table.json
 assets/
   ship_transparent.png background-removed ship artwork (original colours)
-  ship_light.png       light/silver variant for the dark dashboard theme
+  ship_light.png       light/silver ship variant
   source/              original uploaded ship and dashboard reference images
 design/
-  overview.html        static HTML/CSS mockup of the dashboard design
-  assets/              copies of the ship artwork used by the mockup
-docs/screenshots/
-  gui_dashboard.png    live Tkinter dashboard screenshot
+  overview.html        original static dashboard mockup (visual reference)
+docs/
+  course_mapping.md    9 agents mapped to course weeks/topics/algorithms
+  screenshots/
+    gui_dashboard.png  live Tkinter dashboard screenshot (bright theme)
 requirements.txt
 README.md
 ```
@@ -117,6 +136,12 @@ README.md
 * **Mode A**: hit/miss flags for the salvo plus the rare reveal.
 * **Mode B**: Mode A plus the noisy radar report after the ship moves.
 
+Among the nine agents, **HMM** explicitly uses the Mode-B radar likelihood in
+its forward update.  The other agents keep their course-topic focus and ignore
+the radar report, so their Mode-B numbers equal Mode-A numbers; Mode B
+therefore highlights the value of adding radar to the HMM filter.  (Mode B is
+an engine/CLI/experiment option; the GUI runs Mode A only.)
+
 ### 3.4 Seeding and reproducibility
 
 Game `i` (`game_index`) of an experiment with base seed produces five
@@ -128,7 +153,7 @@ independent RNG streams from `np.random.SeedSequence([seed, i]).spawn(5)`:
 | 1 | enemy movement sampling |
 | 2 | radar accuracy / neighbour draw (Mode B) |
 | 3 | reveal coin flip (every salvo) |
-| 4 | agent randomness (ties, random salvos, B2 order, P3 choices) |
+| 4 | agent randomness (ties, search/random choices, GA/LP sampling) |
 
 The environment streams do not depend on how an agent uses stream 4, so every
 agent faces the **same initial ship and the same enemy/radar/reveal
@@ -141,7 +166,8 @@ randomness** for a given `game_index`.  This also makes paired comparisons
 
 The function `battleship.enemies.action_probabilities(tables, enemy, memory)`
 is the single source of truth.  It is called both by the engine (to sample the
-ship's move) and by the belief filter (to predict the next hidden state).
+ship's move) and by predictive agents (HMM, GAME, LP) to predict the next
+hidden state.
 
 * **E0 Drifter** — uniform over legal actions; no memory.
 * **E1 Dodger** — looks at the most recent salvo.  For each state, score =
@@ -154,81 +180,164 @@ ship's move) and by the belief filter (to predict the next hidden state).
 * If memory is empty (no salvo yet), all enemies move uniformly.
 
 For speed, the full `(S, 4)` probability table is cached per
-`(tables, enemy, memory)` and marked read-only.  The environment only needs
-the ship's current state's row; a small scalar path computes exactly the same
-row (verified by tests) and reuses the full cached table when a matched belief
+`(tables, enemy, memory)` and marked read-only; a small scalar path computes
+the environment's single row and reuses the cached table when a predictive
 agent has already computed it.
 
 ---
 
-## 5. Agents
+## 5. Agents (one per course topic)
 
-All agents implement `choose_salvo() -> list[int]` and `observe(obs)`, and are
-created through `battleship.agents.make_agent`.  `P2@Ex` notation selects an
-assumed model for mismatch experiments.
+All agents implement `choose_salvo() -> list[int]` (exactly `k` distinct
+legal cells) and `observe(obs)`, and are created through
+`battleship.agents.make_agent(config, tables, rng)`.  `HMM@Ex` notation selects
+an assumed model for mismatch experiments.
 
-### Baselines
+### SEARCH — BFS / DFS / UCS / A*
 
-* **B1 Random Salvo** — `k` distinct uniformly random cells every turn.
-  (Implemented with `k` smallest uniform keys, avoiding `rng.choice` overhead
-  with identical distribution.)
-* **B2 Last-Known-Position** — checks the checkerboard parity sweep (even
-  cells row-major, then odd cells row-major) until first contact.  Because
-  adjacent cells have opposite parity, every ship placement is guaranteed to
-  contain a sweep cell.  Contact = hit, reveal, or Mode-B radar.  The anchor
-  is the revealed head/tail cells (highest priority), else hit cells, else
-  the radar cell.  Whenever the anchor changes, a ring pattern resets:
-  anchor cells first, then all cells ordered by Manhattan distance from the
-  anchor (row-major ties), cycling if exhausted.
+The board is a graph: cells are nodes, up/down/left/right neighbours are
+edges.  The agent builds a search order from its start cell (or last contact)
+and fires at the first unshot cells in that order.  Selectable methods via
+`Config.agent_method`:
 
-### Belief agents
+* `bfs` — queue (uninformed);
+* `dfs` — stack (uninformed);
+* `ucs` — priority queue by step cost (uninformed);
+* `astar` — A* with Manhattan distance to the last hit/reveal as `h(n)`
+  (default, informed).
 
-Every belief agent stores a probability vector over the `4*n^2` hidden
-states, initialised uniformly over valid states.  At decision time it fires
-the `k` cells with the largest **marginal** probability of containing the
-ship (each state covers its head and tail cell; marginals = `belief @ cover`),
-breaking exact ties uniformly at random.  After the outcome, `observe` runs:
+### GAME — Minimax / Expectiminimax / Alpha-Beta
 
-1. **Measurement update** on the pre-move state:
-   * a miss zeroes every state covering a missed cell;
-   * a hit keeps only states covering every hit cell;
-   * a reveal collapses the belief to the single revealed state;
-   * non-zero results are normalised; an all-zero vector resets to uniform.
-2. **Prediction step** (skipped by P0): push the belief through the assumed
-   enemy model's action probabilities, using the last three salvos including
-   the salvo just fired as the enemy's memory.  Propagation is a single
-   `np.bincount` over all legal `(state, action)` transitions.
-3. **Mode B radar**: multiply by the radar likelihood
-   `P(report | state)` (true head with `radar_p`, neighbours share the
-   remainder according to their degree) and renormalise.
+Keeps a probability distribution over hidden states and evaluates candidate
+shots with a small depth-2 game tree: **MAX** (us) chooses a cell, **MIN**
+(the enemy) chooses a legal movement action to minimise the value of our next
+shot.  Leaf value = immediate expected hit probability + discount × best next
+expected hit probability.  Selectable methods:
 
-Variants:
+* `minimax` — enemy chooses the worst action, no pruning;
+* `expectiminimax` — enemy actions and reveal are chance nodes weighted by
+  probability;
+* `alphabeta` — minimax with alpha-beta pruning of MIN branches (default).
 
-| agent | model used in prediction | extra |
-|---|---|---|
-| **P0** | none (ship stays where it was) | — |
-| **P1** | uniform random movement (`E0`) | — |
-| **P2** | matched real model by default, or `assumed_enemy` / `P2@Ex` | — |
-| **P3** | same as P2 | picks uniformly among remaining cells whose marginal is within `p3_tolerance` of the best |
+### LP — Mixed Strategy via Simplex
 
-`P2` and `P3` precompute the next prediction kernel in `choose_salvo`,
-because the salvo (and therefore the enemy's next memory) is known before the
-outcome arrives.
+Solves a small zero-sum hide-and-seek game every turn: row player (us) picks a
+cell, column player (adversary) picks the actual ship placement among the most
+probable states; payoff is 1 when the cell covers the placement and 0
+otherwise.  The maximin mixed strategy is transformed into a linear program
+and solved with the pure-Python simplex in `battleship/simplex.py`; the agent
+samples `k` cells from that strategy.
+
+### BAYES — Bayesian Network Filter
+
+Stores one probability per hidden state `(head cell, heading)` (uniform over
+valid states initially).  Every turn it fires the `k` cells with the highest
+marginal probability, then applies Bayes' rule:
+
+* a miss zeroes every state covering a missed cell;
+* a hit keeps only states covering every hit cell;
+* a reveal collapses the belief onto the single revealed state;
+* the result is normalised, resetting to uniform if nothing remains.
+
+There is **no prediction step** — the ship is assumed to stay where it was.
+This isolates the Bayes measurement update as a clean Week-6 demonstration.
+
+### HMM — Hidden Markov Forward
+
+The full forward filter: the same Bayes measurement update **plus** a
+prediction step pushing the belief through the assumed enemy movement model
+`new[s'] = Σ_s belief[s] Σ_a P(a | s) [next(s,a) = s']`.  The environment and
+the agent share the same `action_probabilities` rule, so the matched model is
+exact.  Mode-B radar adds a likelihood update.  An assumed model
+`assumed_enemy` / `HMM@Ex` lets the user test a wrong model, with the label
+suffix shown only when assumed differs from real.
+
+### QL — MDP and Q-Learning
+
+Views the game as a small Markov Decision Process:
+
+* **state (abstracted):** seen-contact flag, last-salvo-hit flag, entropy
+  bucket, turns since last hit;
+* **actions/tactics:** 0 = fire most probable cells, 1 = fire around last
+  contact, 2 = parity sweep, 3 = random exploration;
+* **reward:** `+3` per hit, `-0.2` per miss, `+1` for a reveal;
+* **policy:** epsilon-greedy tabular Q-learning.
+
+A small Bayesian filter supplies cell probabilities for the greedy tactic.
+Each match copies its starting Q-table for determinism; `train()` merges
+learned values into the shared table and saves `results/q_table.json`
+(`python -m battleship.qlearning_agent --train --games 300 --enemy E1
+--n 10 --k 3`).  The agent loads the saved table if present.
+
+### CSP — AC-3 / MRV / LCV
+
+Models the ship placement as a constraint satisfaction problem:
+
+* variables `H` (head cell) and `T` (tail cell);
+* domains: all board cells minus observed misses;
+* binary constraint: `H` and `T` adjacent and covering every cell observed as
+  a hit in the latest salvo.
+
+AC-3 REVISE removes domain values with no compatible value in the other
+domain; backtracking finds all consistent placements using **MRV** (minimum
+remaining values) to pick the next variable and **LCV** (least constraining
+value) to order values.  Cells are scored by how many consistent placements
+contain them; the highest-support cells are fired at.
+
+### LOGIC — Propositional / First-Order Knowledge Base
+
+Encodes the board as a propositional CNF knowledge base:
+
+* one Boolean variable `P_e` per 2-cell ship placement `e` (in First-Order
+  Logic: `Placement(head, tail)` with axiom `Adjacent(head, tail)`);
+* misses add unit clauses `¬P_e` for every placement covering the missed cell;
+* hits keep placements covering every hit cell;
+* a domain clause requires at least one placement to be true.
+
+A small DPLL SAT solver with unit propagation answers per-cell queries:
+`possible(cell)` (KB satisfiable with a placement covering the cell) and
+`entailed(cell)` (KB unsatisfiable if no covering placement is true).
+Entailed cells are fired first, then cells shared by the most remaining
+placements.
+
+### GA — Genetic Algorithm Heuristic
+
+The chromosome is a weight vector for three easy-to-explain cell features:
+
+* `prior` — probability a uniformly random placement covers the cell;
+* `contact` — closeness to the last hit / revealed ship cell;
+* `parity` — checkerboard parity preference.
+
+The GA evolves weights by tournament selection, arithmetic crossover,
+Gaussian mutation and elitism.  Fitness = negative mean shells over seeded
+games.  The agent loads the evolved genome from `results/ga_genome.json`
+(fallback `(0.55, 0.35, 0.10)`).  Train with
+`python -m battleship.ga_agent --train --population 8 --generations 4 --games 4
+--seed 12345 --n 8 --k 3 --enemy E1`.
+
+### Belief helper shared by BAYES and HMM
+
+Both belief agents store a probability vector over the `4*n^2` hidden states.
+Decision rule: in **choose_salvo**, pick the `k` cells with the largest
+marginal probability of containing the ship (`belief @ cover`), breaking exact
+ties uniformly at random.  The shared helpers live in
+`battleship/agent_base.py`.
 
 ---
 
 ## 6. Running tests
 
 ```bash
-python -m pytest -q
+python3 -m pytest -q
 ```
 
-The suite covers: transition tables vs the slow geometry oracle, config
-validation, enemy probability rules and sampling, game rules (damage, reveal
-rate, radar accuracy, turn limit, determinism/seeding), agent contracts and
-belief updates, metrics, experiment task builders, CSV/plots smoke tests,
-failure-analysis helpers, console output, GUI helper functions and (when a
-display is available) a live Tkinter app smoke test.
+Current result: **224 passed**.  The suite covers transition tables vs the
+slow geometry oracle, config validation, enemy probability rules and sampling,
+game rules (damage, reveal rate, radar accuracy, turn limit, determinism and
+seeding), all nine agents and their algorithm helpers, metrics, experiment
+task builders, CSV/plots smoke tests, failure-analysis helpers, console
+output, GUI helper functions and (when a display is available) a live Tkinter
+app smoke test.
 
 ---
 
@@ -237,86 +346,87 @@ display is available) a live Tkinter app smoke test.
 ### Console
 
 ```bash
-python -m battleship.play --agent P2 --enemy E1 --mode A --seed 3
-python -m battleship.play --agent P2 --enemy E2 --mode B --seed 3 --show-ship
+python3 -m battleship.play --agent HMM --enemy E2 --mode A --seed 3
+python3 -m battleship.play --agent HMM --assumed-enemy E0 --enemy E2 --seed 3
+python3 -m battleship.play --agent SEARCH --agent-method bfs --enemy E1 --seed 3
+python3 -m battleship.play --agent GAME --agent-method minimax --enemy E2 --seed 3
 ```
 
-Options include `--agent` (`B1,B2,P0,P1,P2,P3`), `--assumed-enemy`,
+Options include `--agent` (`SEARCH,GAME,LP,BAYES,HMM,QL,CSP,LOGIC,GA`),
+`--agent-method` (`bfs/dfs/ucs/astar` for SEARCH,
+`minimax/expectiminimax/alphabeta` for GAME), `--assumed-enemy` (HMM only),
 `--enemy` (`E0,E1,E2`), `--mode` (`A,B`), `--seed`, `--n`, `--k`,
 `--ship-hp`, `--max-turns`, `--reveal-p` (decimal or fraction like `1/30`),
-`--radar-p`, `--p3-tolerance`, `--allow-backward` and `--show-ship` (prints
-the hidden ship's head/tail and heading for inspection).  The console prints
-the board after every turn and a final win/loss + timing summary.
+`--radar-p`, `--allow-backward` and `--show-ship` (prints the hidden ship's
+head/tail and heading for inspection).  The console prints the board after
+every turn and a final win/loss + timing summary.
 
 ### GUI
 
 ```bash
-python -m battleship.gui
+python3 -m battleship.gui
 ```
 
 ![Battleship Command dashboard](docs/screenshots/gui_dashboard.png)
 
-The GUI uses a dark command-centre dashboard theme matching the mockup in
-[`design/overview.html`](design/overview.html): near-black background, rounded
-cards, muted grey labels, green/blue/orange accents, and the background-removed
-ship artwork from `assets/` as the sidebar logo, mission-panel visual and
-revealed board overlay.
+The GUI is a **bright, high-contrast command-centre dashboard** designed for
+projectors: deep-navy icon sidebar, soft off-white canvas (`#eaf0f7`), white
+cards, dark ink text, strongly saturated accessible accents (emerald, blue,
+orange, red, purple), larger fonts and grid cells, and **symbols + labels**
+instead of colour-only cues.  The ship artwork in `assets/` is used as the
+sidebar logo, the mission-panel visual and an optional revealed-ship overlay.
 
 * **Sidebar and top bar**: ship logo and working navigation icons —
   **Overview** (full dashboard), **Battle** (full-width board with enlarged
   grid, mission panel and controls), **Analytics** (full-width belief heatmap
-  plus performance/outcomes/recent-turns strip), **Agents** (a distinct Agent
-  roster page with selectable B1/B2/P0–P3/Human cards, one-line descriptions
-  of each algorithm and a **Mode A only** / reveal-probability explainer) and
-  **Settings** (toggles the Mission Control drawer).  The top bar has the page
-  title with live subtitle, working search box (matches agents/enemies and
-  pre-fills Mission Control), tracking/human/victory status pill, settings
-  gear and **New game** button.
+  plus performance/outcomes/recent-turns strip), **Agents** (selectable roster
+  cards for all nine syllabus agents + Human, each with a **week badge** and
+  **topic label**, a short algorithm description, and a Mode A / reveal
+  explainer) and **Settings** (toggles the Mission Control drawer).  The top
+  bar has the page title with live subtitle, working search box (matches
+  agents/enemies and pre-fills Mission Control), tracking/human/victory status
+  pill, settings gear and **New game** button.
 * **KPI cards**: Turn, Shells fired, Ship HP and Belief entropy, each with a
   contextual status tag, sub-caption and live sparkline; updated every turn.
 * **Live engagement (left card)**: board canvas plus mission panel.  Latest
-  salvos are red (hit) / grey (miss) and older salvos fade progressively.
-  Gold outlines mark a reveal's pre-move head/tail and orange marks
-  human-selected cells.  A **Reveal ship** toggle
-  draws the supplied ship photo over the two occupied cells, rotated to match
-  its heading (N/E/S/W), with a grid + arrow fallback if Pillow or the image
-  is unavailable.  The mission panel also shows the agent name with a short
-  algorithm description, status pill, enemy/reveal p/last decision/belief
-  states metrics, ship visual, salvo/HP/turn footer and always-visible
-  **Reset**, **Undo**, **Step**, **Play/Pause** and **Fire** transport buttons.
+  salvos are red (hit) / grey (miss) with readable marks and older salvos
+  fade progressively.  Amber outlines mark a reveal's pre-move head/tail and
+  orange marks human-selected cells.  A **Reveal ship** toggle draws the ship
+  over the two occupied cells, rotated to its heading (with a grid + arrow
+  fallback when Pillow/image loading is unavailable).  The mission panel
+  shows the agent name with a short description, a compact **“WHAT IS THIS
+  AGENT DOING?”** explanation of the live agent status, status pill,
+  enemy/reveal-p/last-decision/belief-states metrics, ship visual,
+  salvo/HP/turn footer and always-visible **Reset**, **Undo**, **Step**,
+  **Play/Pause** and **Fire** controls.
 * **Undo**: restores the full game state from before the last turn (including
-  a pending human salvo selection so you can adjust and re-fire), or **Ctrl+Z**.
-  The stack is cleared by **New game** and **Reset**; clicking Undo while
-  playing stops playback first.
+  a pending human salvo selection), or **Ctrl+Z**.  Cleared by **New game**
+  and **Reset**.
 * **Belief heatmap (right card)**: per-cell marginal probability for belief
-  agents as a dark-blue-to-green ramp, with max-marginal read-out, gradient
-  legend, notes, **Heatmap** / **Reveal ship** toggles, and a custom Tk
-  canvas **Entropy over turns** area chart with a dashed uniform-prior
-  reference line.  Human mode and baselines show explanatory placeholders.
+  agents using a light-sky-to-deep-blue ramp, max-marginal read-out, gradient
+  legend, plain-text symbol legend, **Heatmap** / **Reveal ship** toggles and
+  a custom Tk canvas **Entropy over turns** area chart with a dashed
+  uniform-prior reference line.  Human mode and non-belief agents show
+  explanatory placeholders.
 * **Bottom row**: **Agent performance** horizontal bars (Shells/Turns toggle)
-  loaded from `results/exp1_main.csv` for the current enemy/mode, a current-run
-  **Salvo outcomes** donut (misses, hits, reveals), and a **Recent
-  turns** observation stream with the last salvo/reveal entries.
+  loaded from `results/exp1_main.csv` for the current enemy/mode, a
+  current-run **Salvo outcomes** donut (misses, hits, reveals), and a
+  **Recent turns** observation stream with the last salvo/reveal entries.
 * **Mission Control drawer (Settings)**: toggled by the gear or Settings nav
-  button (Esc closes).  The dashboard runs **Mode A only** (the drawer shows a
-  fixed Mode A badge).  Contains agent dropdown (`B1`, `B2`, `P0`–`P3`,
-  `Human`), assumed-model dropdown (`auto/E0/E1/E2`, enabled for `P2`/`P3`),
+  button (Esc closes).  The dashboard runs **Mode A only**.  Contains agent
+  dropdown (all nine agents + `Human`), **agent method** dropdown (enabled
+  for SEARCH and GAME), HMM-only assumed-model dropdown (`auto/E0/E1/E2`),
   enemy, spinboxes for `k / n / ship_hp / seed / max_turns`, an editable
-  **Reveal probability** field defaulting to `1/30` (also accepts `0.1`, `0`,
-  fractions like `1/20`; it sets `reveal_p` for the next game), P3 tolerance,
-  a live description of the selected agent, a Mode A summary, backward
-  checkbox, playback speed slider (30–800 ms/turn),
+  **Reveal probability** field defaulting to `1/30` (accepts decimals,
+  fractions like `1/20`, `0`), a live description of the selected agent,
+  a Mode A summary, backward checkbox, playback speed slider (30–800 ms/turn),
   New game/Reset/Undo/Step/Play-Pause buttons and game status.
 * **Mode A & reveal probability**: **Mode A** gives hit/miss feedback on
   every salvo plus a rare pre-move reveal.  The **Reveal probability** field
   in Mission Control (and shown as **REVEAL PROB** in the mission panel)
   controls how often that reveal happens; press **New game** to apply a new
-  value.  Mode B remains an engine/CLI/experiment option but is not exposed
-  in the GUI.
-* **Status lines and footer**: the board footer and outcome line show the last
-  salvo, hits, HP, reveal reports and final win/loss summary; a footer
-  note credits the dashboard source.
-* **Human plays mode**: choose `Agent = Human`, press **New game**, click `k`
+  value.
+* **Human play mode**: choose `Agent = Human`, press **New game**, click `k`
   cells (orange outlines, click again to deselect), then press **Fire**.
 * Play/Pause uses a non-blocking `root.after()` loop.  The GUI contains no
   game rules: it only builds a `Config`, owns a `Match`, draws its state and
@@ -329,36 +439,37 @@ revealed board overlay.
 Headless, multiprocessing, deterministic and GUI-free:
 
 ```bash
-python -m battleship.experiments --games 1000 --workers 2 --out results
+python3 -m battleship.experiments --games 100 --sweep-games 50 --workers 2 --out results
 ```
 
-`--games` sets games per setting for Experiment 1 and by default also for
-Experiment 2; `--sweep-games` overrides the sweep count.  Game count is a
-required CLI argument in practice (default 1000); every reported setting in
-`results/` was run with **1000 games**.  `--only exp1|exp2|spatial` runs a
-part; `--skip-plots` omits figures; `--seed` sets the base seed
-(default `12345`).
+The generated numbers in `results/` were produced with this command using
+`--seed 12345` (default): **100 games** per Experiment-1 setting and **50 games**
+per Experiment-2 sweep setting; the spatial-cost table always uses 120 games
+per board size.  `--games` sets games per setting for Experiment 1 and by
+default also for Experiment 2; `--sweep-games` overrides the sweep count.
+`--only exp1|exp2|spatial` runs a part; `--skip-plots` omits figures; `--seed`
+sets the base seed (default `12345`).
 
 ### Experiment 1 — main comparison and mismatch matrix
 
-* 36 main settings: agents `B1,B2,P0,P1,P2,P3 x enemies E0,E1,E2 x modes A,B`.
-* 18 mismatch settings: `P2` assuming `E0/E1/E2` against real `E0/E1/E2` in
-  both modes (`P2@Ex` when assumed differs from real).
+* **54 main settings**: nine agents × enemies `E0,E1,E2` × modes `A,B`.
+* **18 mismatch settings**: `HMM` assuming `E0/E1/E2` against real
+  `E0/E1/E2` in both modes (`HMM@Ex` when assumed differs from real).
 
 Outputs: `results/exp1_main.csv`, `results/exp1_mismatch.csv`,
 `results/exp1_games.csv` (per-game records: sunk, turns, shells, decision
-time, belief entries, table memory), `results/belief_entropy.csv`
-(mean belief entropy per turn).
+time, belief entries, table memory), `results/belief_entropy.csv` (mean
+belief entropy per turn for BAYES and HMM).
 
 Reported statistics per setting: mean/std/95% CI of shells (failures charged
 `max_turns * k`), median shells, mean turns, success rate with Wilson 95%
-interval, decision time per turn and per game (choose + observe), belief
-entries (`4*n^2` for belief agents, 0 otherwise) and table memory bytes.
+interval, decision time per turn and per game, belief entries and table
+memory bytes.
 
 ### Experiment 2 — one-factor sweeps
 
-22 sweep points × 3 agents (`B1`, `B2`, `P2`) × 3 enemies = 198 settings,
-1000 games each (Mode A except the radar sweep, which uses Mode B):
+22 sweep points × 3 agents (`HMM`, `QL`, `GA`) × 3 enemies = 198 settings
+(Mode A except the radar sweep, which uses Mode B):
 
 | sweep | values |
 |---|---|
@@ -371,255 +482,253 @@ entries (`4*n^2` for belief agents, 0 otherwise) and table memory bytes.
 
 `results/exp2_sweeps.csv` stores all sweep results;
 `results/balanced_summary.csv` ranks each sweep's points with a transparent
-balanced criterion: average P2 shells over enemies vs the better baseline
-(B1/B2), improvement fraction, a score penalising trivially short games, and
-qualification rules (`P2 success >= 90%`, `P2 mean turns >= 8`, baseline
-success `<= 97%`, improvement `>= 15%`); the best qualifying point per sweep
-is marked `selected`.
+balanced criterion: for each point, average shells over enemies per agent,
+pick the best agent, compute `improvement = 1 - best / average_other`,
+`score = improvement * min(1, best_turns / 10)` (penalising trivially short
+games), and qualify when best success ≥ 90 %, mean turns ≥ 8 and improvement
+≥ 10 %; the highest-scoring qualifying point per sweep (fallback: highest
+score) is marked `selected`.
 
 **Spatial-cost growth** (`results/spatial_cost.csv`): board sizes
-`n = 6, 8, 10, 12, 14, 16, 20`, table memory (states `4n^2`, valid states
+`n = 6, 8, 10, 12, 14, 16, 20`, table memory (states `4n²`, valid states
 `4n(n-1)`, legal transitions, transition-table bytes, geometry bytes, total
-bytes, belief bytes) and measured P2 vs E1 decision time per turn over 120
+bytes, belief bytes) and measured HMM vs E1 decision time per turn over 120
 games per size.
 
 ### Figures (`results/*.png`)
 
 * `shells_by_agent_enemy.png` — mean shells per agent for each enemy, Mode A/B
-* `mismatch_matrix.png` — P2 assumed-vs-real enemy heatmaps
+* `mismatch_matrix.png` — HMM assumed-vs-real enemy heatmaps
 * `sweep_curves.png` — all Experiment-2 sweep curves (shells vs parameter)
 * `decision_time.png` — decision time per turn and per game by agent
-* `belief_entropy.png` — mean belief entropy per turn for P0–P3 × enemies × modes
-* `spatial_cost.png` — table memory and P2 decision time vs board size
+* `belief_entropy.png` — mean belief entropy per turn for BAYES/HMM × enemies × modes
+* `spatial_cost.png` — table memory and HMM decision time vs board size
+* `reveal_help.png` and `entropy_miss_streaks.png` — failure analysis figures
 
 ### Failure analysis
 
 ```bash
-python -m battleship.failure_analysis --games 1000 --workers 2 --out results
+python3 -m battleship.failure_analysis --games 100 --workers 2 --out results
 ```
 
 Reuses Experiment-1 CSVs if present (otherwise computes them) and writes:
 
-1. `failure_mismatch.csv` — extra shells of each wrong assumed model vs
-   matched P2 (`failure_mismatch` table).
-2. `failure_e2_p2_p3.csv` and `p3_tolerance_sweep.csv` + `p3_tolerance.png` —
-   matched P2 vs tolerant P3 against E2 and a tolerance sweep
-   (0, 0.01, 0.05, 0.1, 0.2).
+1. `failure_mismatch.csv` — extra shells of each wrong assumed model vs the
+   matched HMM row, for Mode A and B.
+2. `failure_hmm_models.csv` — matched HMM vs `HMM@E0/E1/E2` against E2 in
+   both modes.
 3. `entropy_miss_streaks.csv`, `entropy_miss_streak_games.csv` +
    `entropy_miss_streaks.png` — belief entropy (bits) after 1, 2, ... up to
-   15+ consecutive zero-damage turns for all belief agents P0–P3 vs E2 in
-   Mode A with `reveal_p = 0` (to isolate consecutive misses), compared with
-   the uniform entropy `log2(4n(n-1))`.
+   15+ consecutive zero-damage turns for the two belief agents (BAYES and
+   HMM) vs E2 in Mode A with `reveal_p = 0`, compared with uniform entropy
+   `log2(4n(n-1))`.
 4. `failure_reveal_help.csv` + `reveal_help.png` — paired per-game comparison
-   of `reveal_p = 0` vs `1/30` for every agent × enemy in Mode A with a 95%
-   CI on the shell saving.
+   of `reveal_p = 0` vs `1/30` for every one of the nine agents × enemy in
+   Mode A with a 95 % CI on the shell saving.
 5. `failure_analysis.txt` — short plain-text summary of all four analyses.
 
 ---
 
 ## 9. Results and findings
 
-All reported numbers below were produced with the commands in Section 8
-using `--games 1000 --workers 2 --seed 12345` (each setting: 1,000 games,
-default `n=10, k=3, ship_hp=3, max_turns=60, reveal_p=1/30`, Mode A unless
-stated).  Full pipeline output is in `results/`; the tables and figures named
-below are generated files.
+All numbers below were produced with the commands in Section 8
+(`--games 100 --sweep-games 50 --workers 2 --seed 12345`; default
+`n=10, k=3, ship_hp=3, max_turns=60, reveal_p=1/30`, Mode A unless stated).
+Full pipeline output is in `results/`.
 
 ### 9.1 Experiment 1 — main comparison (mean shells, success rate)
 
-**Mode A** (hit/miss + rare reveal):
+**Mode A** (hit/miss + rare reveal), 100 games per setting:
 
 | agent | vs E0 | vs E1 | vs E2 |
 |---|---|---|---|
-| B1 Random | 128.4 (70.3 %) | 127.5 (71.1 %) | 129.1 (69.8 %) |
-| B2 Last-known | 114.8 (80.0 %) | 154.0 (45.5 %) | 158.0 (36.2 %) |
-| P0 No prediction | 115.8 (76.4 %) | 110.7 (79.9 %) | 106.7 (83.2 %) |
-| P1 Uniform model | 37.7 (100 %) | 43.6 (99.4 %) | 55.9 (96.3 %) |
-| **P2 Matched model** | **37.7 (100 %)** | **27.4 (100 %)** | **24.5 (100 %)** |
-| P3 Matched + tolerance | 44.2 (99.3 %) | 33.9 (100 %) | 25.7 (100 %) |
+| SEARCH | 122.1 (72 %) | 157.4 (43 %) | 164.2 (29 %) |
+| GAME | 35.7 (100 %) | 24.3 (100 %) | **23.5 (100 %)** |
+| LP | 43.6 (99 %) | 29.3 (100 %) | 26.3 (100 %) |
+| BAYES | 110.7 (82 %) | 119.8 (77 %) | 102.9 (87 %) |
+| HMM | **34.8 (100 %)** | 25.4 (100 %) | 25.4 (100 %) |
+| QL | 120.1 (79 %) | 122.2 (67 %) | 110.9 (86 %) |
+| CSP | 113.1 (83 %) | 125.4 (73 %) | 111.5 (74 %) |
+| LOGIC | 106.6 (81 %) | 116.8 (76 %) | 116.3 (72 %) |
+| GA | 91.8 (88 %) | 105.6 (61 %) | 109.3 (60 %) |
 
-* **Best agent per enemy (Mode A): P2 on E0 (tied with P1, 37.7 shells), E1
-  (27.4), and E2 (24.5)** — every P2 game sinks the ship, and the cost falls
-  as the enemy becomes more predictable (E0 → E2).  P1 ties P2 vs E0 because
-  P1 *is* the matched model there; its error grows with more evasive enemies
-  (43.6 vs E1, 55.9 vs E2).  P3's default tolerance 0.05 costs 1.2–6.5 shells
-  on top of P2.
-* **B2** is the better baseline only against the random drifter E0; against
-  E1/E2 its ring pattern cycles around a stale anchor and it is worse than
-  even B1 (154–158 shells, <50 % success).  **P0** behaves like a weak
-  baseline in Mode A because misses erode its belief without prediction
-  re-spreading it.
-* **Mode B** (radar added):
+* **GAME (expectiminimax/alpha-beta), HMM and LP are the strong agents.**
+  GAME is best against E2 (23.5 shells) and essentially ties HMM against E1
+  (24.3 vs 25.4), because both use the enemy movement model; HMM is best
+  against the random drifter E0 (34.8 shells, 100 %).  LP solves a zero-sum
+  mixed strategy and stays close behind (26.3–43.6 shells, 99–100 %).
+* **Measurement-only BAYES struggles against an evading ship** (77–87 %
+  success, 103–120 shells) because misses eliminate states without a
+  prediction step re-spreading probability.  HMM's forward prediction is the
+  difference between a useful filter and a near-baseline one.
+* **Search, CSP, LOGIC, QL and GA are valid but weaker strategies.**  They
+  do not model the enemy's movement; CSP/LOGIC do strong logical elimination
+  of placements but degrade as misses accumulate; QL learns macro-tactics
+  (greedy/contact/parity/random) but the tactical reward is sparse; GA uses a
+  static three-feature heuristic.  SEARCH is the clearest baseline: a fixed
+  search order works early but wastes shells after contact.
+
+**Mode B** (radar added; only HMM consumes radar):
 
 | agent | vs E0 | vs E1 | vs E2 |
 |---|---|---|---|
-| B1 | 128.4 (70.3 %) | 127.5 (71.1 %) | 129.1 (69.8 %) |
-| B2 | 13.9 (100 %) | 13.6 (100 %) | 13.6 (100 %) |
-| P0 | 14.6 (100 %) | 14.0 (100 %) | 14.0 (100 %) |
-| P1 | 9.1 (100 %) | 9.1 (100 %) | 9.1 (100 %) |
-| **P2** | **9.1 (100 %)** | **9.1 (100 %)** | **9.0 (100 %)** |
-| P3 | 9.1 (100 %) | 9.1 (100 %) | 9.1 (100 %) |
+| SEARCH, BAYES, QL, CSP, LOGIC, GA (radar ignored) | same as Mode A | same as Mode A | same as Mode A |
+| GAME / LP (movement models, radar ignored) | 35.7 / 43.6 | 24.3 / 29.3 | 23.5 / 26.3 |
+| **HMM** | **9.0 (100 %)** | **8.9 (100 %)** | **8.9 (100 %)** |
 
-  With a radar report after every move, all belief agents converge to about
-  9 shells (3 salvos, 100 % success); P2 is still marginally best but P1/P3
-  are statistically indistinguishable.  B2 also benefits hugely from the
-  per-turn anchor refresh (13.6–13.9 shells).  B1 ignores all observations and
-  is unchanged.
+With the noisy post-move radar, HMM sinks the ship in about **9 shells (3
+salvos, 100 % success)** against all three enemies.  Even a `radar_p = 0`
+report is a uniformly random neighbour of the true head, which still localises
+the ship to a small neighbourhood, so HMM gains massively from the extra
+observation.
 
-**Decision time and memory (n=10, single core, per-agent average over
-enemies and modes):**
+**Decision time and memory (n=10, average over enemies/modes):**
 
 | agent | ms / turn | ms / game | belief entries |
 |---|---|---|---|
-| B1 | 0.048 | 2.05 | 0 |
-| B2 | 0.067 | 0.62 | 0 |
-| P0 | 0.410 | 7.83 | 400 (=4n²) |
-| P1 | 0.465 | 4.04 | 400 |
-| P2 | 0.783 | 4.65 | 400 |
-| P3 | 0.671 | 4.70 | 400 |
+| SEARCH | 0.34 | 17.07 | 0 |
+| GAME | 3.12 | 29.26 | 0 |
+| LP | 2.45 | 26.16 | 0 |
+| BAYES | 0.48 | 17.48 | 400 (=4n²) |
+| HMM | 0.82 | 5.06 | 400 |
+| QL | 0.39 | 15.48 | 0 |
+| CSP | 6.03 | 234.95 | 0 |
+| LOGIC | 16.85 | 642.84 | 0 |
+| GA | 0.53 | 17.88 | 0 |
 
 The shared transition tables occupy 135,440 bytes (132.3 KiB) for `n=10`.
-Belief agents cost well under 1 ms per decision; P2 is the most expensive
-because it builds the matched enemy probability table (cached and shared
-with the environment).
+GAME and LP spend a few milliseconds per turn enumerating movement models /
+solving a small LP; LOGIC is the slowest because it builds and queries a CNF
+knowledge base each turn; BP-style belief agents and GA are sub-millisecond to
+around a millisecond per turn.
 
-### 9.2 Mismatch matrix — wrong assumed model (Mode A)
+### 9.2 Mismatch matrix — wrong assumed model (HMM, Mode A)
 
-Mean shells with `+extra` relative to matched P2 in parentheses:
+Mean shells with `+extra` relative to matched HMM in parentheses:
 
 | assumed \ real | E0 | E1 | E2 |
 |---|---|---|---|
-| **E0** | 37.7 (matched) | 43.6 (+16.2) | 55.9 (+31.4, 96.3 % succ) |
-| **E1** | 45.2 (+7.4) | 27.4 (matched) | 35.1 (+10.6) |
-| **E2** | 48.6 (+10.9) | 35.3 (+7.9) | 24.5 (matched) |
+| **E0** | 34.8 (matched) | 41.5 (+16.1) | 60.9 (+35.5, 95 %) |
+| **E1** | 47.7 (+12.9) | 25.4 (matched) | 36.0 (+10.6) |
+| **E2** | 48.5 (+13.7) | 36.6 (+11.2) | 25.4 (matched) |
 
 Assuming a simpler movement model than reality is worse than the reverse:
-assuming E0 against the cautious E2 costs **+31.4 shells** and drops success
-to 96.3 %, whereas assuming E2 against E0 costs +10.9 shells.  In Mode B the
-mismatch penalty disappears (all 9.0–9.1 shells) because the radar report
-dominates the update.  See `results/mismatch_matrix.png`.
+assuming E0 against the cautious E2 costs **+35.5 shells** and drops success
+to 95 %, whereas assuming E2 against E0 costs +13.7 shells.  In Mode B the
+mismatch penalty is essentially gone (8.88–9.09 shells across the matrix)
+because the radar report dominates the update.  See
+`results/mismatch_matrix.png` and `results/failure_hmm_models.csv`.
 
-### 9.3 P3 tolerance vs P2 (E2, Mode A)
+### 9.3 Effect of ship HP and other sweeps
 
-`P2` 24.5 shells; `P3` tolerance 0→24.5, 0.01→23.6, 0.05→25.7, 0.1→34.5,
-0.2→41.2.  A tiny tolerance is harmless (possibly slightly helpful through
-extra tie exploration), but larger tolerances waste shells on clearly
-suboptimal cells (`results/p3_tolerance.png`).
+**Ship HP** (HMM, QL, GA averaged over E0/E1/E2, 50 games each):
 
-### 9.4 Effect of ship HP and other sweeps
-
-**Ship HP** (averaged over E0/E1/E2, 1000 games each):
-
-| ship_hp | P2 shells (success, turns) | B1 shells (success) | B2 shells (success) |
+| ship_hp | HMM shells (success, turns) | QL shells (success) | GA shells (success) |
 |---|---|---|---|
-| 1 | 22.7 (100 %, 7.6) | 50.5 (97 %) | 65.8 (93 %) |
-| 2 | 27.2 (100 %, 9.1) | 93.1 (87 %) | 109.3 (77 %) |
-| 3 | 29.9 (100 %, 10.0) | 128.3 (70 %) | 142.3 (54 %) |
-| 4 | 32.0 (100 %, 10.7) | 152.3 (49 %) | 160.3 (35 %) |
-| 5 | 34.1 (100 %, 11.4) | 166.7 (29 %) | 170.5 (21 %) |
+| 1 | 20.3 (100 %, 6.8) | 46.9 (100 %) | 32.7 (97 %) |
+| 2 | 24.1 (100 %, 8.0) | 79.9 (95 %) | 60.7 (91 %) |
+| 3 | 26.8 (100 %, 8.9) | 115.7 (81 %) | 90.0 (77 %) |
+| 4 | 28.8 (100 %, 9.6) | 139.3 (61 %) | 113.5 (65 %) |
+| 5 | 31.0 (100 %, 10.3) | 156.7 (43 %) | 138.9 (47 %) |
 
-* **P2 is nearly insensitive to HP**: each extra HP costs only ~2–3 extra
-  shells on average (sublinear) because P2 consistently re-acquires the ship
-  and salvos can deal 2 damage; success stays 100 %.  Per enemy, P2 shells
-  from HP 1→5 are E0 28.4→42.4, E1 21.1→31.5, E2 18.8→28.3.
-* **Baselines fall off a cliff**: as HP rises, B1/B2 run out of turns and the
-  reported cost converges to the 60×3 = 180-shell failure charge; success
-  drops from 97 %/93 % at HP 1 to 29 %/21 % at HP 5.  HP is therefore a
-  strong stress test separating adaptive belief tracking from sweep
-  heuristics.
+* **HMM is nearly insensitive to HP**: each extra HP costs about 2–3 extra
+  shells on average while success stays 100 %.  **QL and GA fall off a cliff**
+  as HP rises (success drops to 43 % / 47 % at HP 5): without motion
+  prediction they run out of turns and converge to the failure charge.
 
 Other Experiment-2 findings (`results/exp2_sweeps.csv`,
 `results/sweep_curves.png`):
 
-* **Salvo size k** (P2 shells / mean turns): k=1: 21.2 / 21.2; k=3:
-  29.9 / 10.0; k=5: 35.5 / 7.1.  Larger salvos cost more shells but finish in
-  fewer turns; P2 succeeds ≥97 % at every k, while B1/B2 have 13 %/3 %
-  success at k=1 and 95 %/94 % at k=5.
-* **Reveal probability** (P2 average shells over enemies): p=0: 36.6;
-  1/30: 29.9; 0.1: 22.6; 0.2: 17.7.  Per enemy for P2: p=0→1/30→0.1→0.2 is
-  E0 50.4→37.7→26.5→19.5, E1 32.3→27.4→21.4→17.1, E2 27.1→24.5→20.0→16.4.
-  B1 stays at 128.3 at every p (it ignores observations); B2 improves only
-  from 143.3 to 125.7 at p=0.2.
-* **Backward moves on**: P2 gets slightly worse (31.5 vs 29.9 shells, 99.8 %
-  success vs 100 %); B2 improves dramatically (106.7 vs 142.3 shells, 80 % vs
-  54 % success) because backward moves keep the ship near the ring anchor.
-  B1 is almost unchanged (126.4 vs 128.3).
-* **Board size n**: P2 23.1 / 29.9 / 36.6 shells for n=8/10/12 (success
-  100 %/100 %/99.6 %); B1 93.4 / 128.3 / 151.5 (92 %/70 %/45 %); B2
-  109.3 / 142.3 / 158.1 (84 %/54 %/34 %).
-* **Radar accuracy radar_p** (Mode B, P2 shells): 0.0: 9.5; 0.5: 9.2;
-  0.7: 9.1; 0.9: 8.9; 1.0: 8.8.  B2: 18.9 / 14.6 / 13.7 / 12.9 / 12.6.
-  Even `radar_p=0` reports a uniformly random neighbour of the true head,
-  which still localises the ship to a small neighbourhood, so radar accuracy
-  gives quickly diminishing returns for belief filtering.
+* **Salvo size k** (HMM shells / mean turns): `k=1`: 21.8 / 21.8 (97 %);
+  `k=3`: 26.8 / 8.9 (100 %); `k=5`: 33.5 / 6.7 (100 %).  Larger salvos cost
+  more shells but finish in fewer turns; QL/GA success at `k=1` is only
+  15 % / 11 %.
+* **Reveal probability** (HMM average shells over enemies): `p=0`: 32.5;
+  `1/30`: 26.8; `0.1`: 22.8; `0.2`: 19.0 (100 % success at every p).  QL is
+  almost flat (115.6 → 109.6), while GA improves from 97.0 to 71.0 at p=0.2
+  because GA uses revealed contacts as its anchor.
+* **Backward moves on**: HMM gets slightly worse (29.2 vs 26.8 shells, 100 %
+  success); QL improves (101.6 vs 115.7) and GA gets slightly worse (97.1 vs
+  90.0).  Backward moves change the reachable states and the predictive model
+  can handle them, at the cost of a larger state space.
+* **Board size n**: HMM 23.7 / 26.8 / 37.6 shells for n=8/10/12 (100 %
+  success); QL 84.7 / 115.7 / 140.5; GA 86.4 / 90.0 / 117.1.
+* **Radar accuracy radar_p** (Mode B, HMM shells): 0.0: 9.5; 0.5: 9.1;
+  0.7: 9.0; 0.9: 8.8; 1.0: 8.8.  QL and GA are unchanged because they ignore
+  radar.  Radar accuracy gives quickly diminishing returns because even an
+  inaccurate report localises the ship to a small neighbourhood.
 * **Balanced-settings summary** (`results/balanced_summary.csv`): using the
-  documented criterion, the selected point per sweep is `ship_hp=5`,
-  `k=3`, `reveal_p=1/30`, `allow_backward=off`, `n=10` and `radar_p=0.0`.
-  The radar sweep has mean turns < 8 at every point, so no radar point
-  qualifies under the non-triviality rule and the fallback reports the
-  highest raw score (`radar_p=0.0`) — see the `qualifies` column.
+  documented criterion the selected point per sweep is `ship_hp=5`, `k=3`,
+  `reveal_p=0`, `allow_backward=on`, `n=12` and `radar_p=0.0`.  The radar
+  sweep has mean turns < 8 at every point, so no radar point qualifies under
+  the non-triviality rule and the fallback reports the highest raw score
+  (`radar_p=0.0`); see the `qualifies` column.
 * **Spatial cost** (`results/spatial_cost.csv`):
 
-| n | states 4n² | valid states | table bytes | KiB | P2 ms/turn | P2 ms/game |
+| n | states 4n² | valid states | table bytes | KiB | HMM ms/turn | HMM ms/game |
 |---|---|---|---|---|---|---|
-| 6 | 144 | 120 | 27,280 | 26.6 | 0.463 | 2.49 |
-| 8 | 256 | 224 | 66,176 | 64.6 | 0.481 | 3.75 |
-| 10 | 400 | 360 | 135,440 | 132.3 | 0.488 | 4.18 |
-| 12 | 576 | 528 | 248,896 | 243.1 | 0.630 | 7.19 |
-| 14 | 784 | 728 | 423,440 | 413.5 | 0.885 | 12.01 |
-| 16 | 1024 | 960 | 679,040 | 663.1 | 1.674 | 23.71 |
-| 20 | 1600 | 1520 | 1,528,640 | 1492.8 | 3.340 | 67.02 |
+| 6 | 144 | 120 | 27,280 | 26.6 | 0.62 | 3.33 |
+| 8 | 256 | 224 | 66,176 | 64.6 | 0.58 | 4.51 |
+| 10 | 400 | 360 | 135,440 | 132.3 | 0.70 | 5.97 |
+| 12 | 576 | 528 | 248,896 | 243.1 | 1.01 | 11.51 |
+| 14 | 784 | 728 | 423,440 | 413.5 | 0.95 | 12.84 |
+| 16 | 1024 | 960 | 679,040 | 663.1 | 2.17 | 30.80 |
+| 20 | 1600 | 1520 | 1,528,640 | 1492.8 | 5.86 | 117.62 |
 
   The belief vector grows as `4n²`; the dense cover and distance tables grow
-  as `O(n⁴)` bytes (26.6 KiB → 1.49 MiB from n=6 to n=20), and P2 decision
-  time per turn grows from 0.46 ms to 3.34 ms.
+  as `O(n⁴)` bytes (26.6 KiB → 1.49 MiB from n=6 to n=20), and HMM decision
+  time per turn grows from about 0.6 ms to 5.9 ms.
 
-### 9.5 Failure-mode analysis
+### 9.4 Failure-mode analysis
 
 Written to `results/failure_analysis.txt` plus the dedicated CSVs/plots.
 
 1. **Wrong assumed model** — see the mismatch matrix in §9.2: the biggest
-   penalty is P2@E0 against real E2 (+31.4 shells, success 96.3 %).
-2. **E2 vs P2 vs P3** — P2 24.5 shells (8.2 turns) vs P3 25.7 (8.6 turns) in
-   Mode A; 9.0 vs 9.1 in Mode B.  Increasing P3's tolerance to 0.1/0.2 raises
-   Mode-A cost to 34.5/41.2 shells.
-3. **Belief entropy after repeated misses (Mode A, reveal_p=0)** — with only
-   misses and no reveals/hits, the belief filter loses information:
-   * **P1** (uniform-motion prediction) climbs from 6.55 bits after 1 miss to
-     8.20 bits after 15+ misses — **97 % of the 8.49-bit uniform prior**
-     (`log2(360)`), i.e. it drifts back toward uniform.
-   * **P2/P3** (matched E2 model) rise from ~6.3–6.5 bits to a peak of
-     ~7.1–7.2 bits (84 % of uniform) at 3 misses and settle on an ~80 %
-     plateau: the greedy E2 prediction keeps concentrating on states far
-     from the missed cells, offsetting part of the entropy gain.
-   * **P0** (no prediction) starts at 8.44 bits and loses entropy to
-     elimination as misses rule out states (6.16 bits at 15+ misses), until
-     all surviving states are invalidated and the belief resets to uniform.
+   penalty is `HMM@E0` against real E2 (+35.5 shells, success 95 %).
+2. **HMM movement models vs E2** (`results/failure_hmm_models.csv`, 100
+   games): matched `HMM` 25.4 shells (8.5 turns, 100 %); `HMM@E1` 36.0 shells
+   (12.0 turns, 100 %); `HMM@E0` 60.9 shells (20.3 turns, 95 %).  In Mode B:
+   8.9 / 8.9 / 9.1 shells respectively.
+3. **Belief entropy after repeated misses (Mode A, `reveal_p=0`, BAYES/HMM vs
+   E2)** — with only misses and no reveals/hits, the two belief designs behave
+   differently:
+   * **BAYES** (measurement only) starts at 8.44 bits after 1 miss and drops
+     monotonically to **6.15 bits** after 15+ misses (about 72 % of the
+     8.49-bit uniform prior over 360 valid states).  Elimination narrows the
+     belief, but with no prediction step the ship can easily move outside the
+     surviving states, and when all are invalidated the belief resets to
+     uniform.
+   * **HMM** (with forward prediction) starts lower (6.04 bits after 1 miss),
+     rises to a peak of **7.13 bits at 5 misses** (84 % of uniform), then
+     settles around **6.85 bits** at 15+ misses (81 %).  Each turn re-spreads
+     probability over reachable next states, keeping uncertainty alive.
    See `results/entropy_miss_streaks.png`.
-4. **Value of the 1-in-30 reveal** (paired per-game saving vs `reveal_p=0`,
-   Mode A, positive = fewer shells; 95 % CI on the saving):
+4. **Value of the 1-in-30 reveal** (100 paired games per agent × enemy,
+   Mode A, positive = fewer shells; 95 % CI on the paired saving;
+   `success` is no-reveal → with-reveal):
 
-| agent | average saving | vs E0 | vs E1 | vs E2 |
-|---|---|---|---|---|
-| B1 | 0.00 | 0.00 | 0.00 | 0.00 |
-| B2 | +1.07 | +1.91 | +0.48 | +0.81 |
-| P0 | −1.39 | +0.39 | −2.24 | −2.32 |
-| P1 | **+25.31** | +12.61 | +20.42 | +42.91 |
-| P2 | **+6.73** | +12.61 | +4.92 | +2.66 |
-| P3 | **+10.72** | +20.11 | +8.66 | +3.38 |
+| agent | avg saving | vs E0 | vs E1 | vs E2 | success E0 / E1 / E2 |
+|---|---|---|---|---|---|
+| SEARCH | -0.3 | -2.3 [-8.7, +4.1] | -0.3 [-5.7, +5.1] | +1.6 [-4.7, +7.9] | 76→72% / 47→43% / 31→29% |
+| GAME | **+5.9** | +12.3 [+7.1, +17.5] | +3.7 [+1.4, +6.1] | +1.8 [+0.7, +2.9] | 99→100% / 100→100% / 100→100% |
+| LP | **+7.9** | +16.0 [+9.7, +22.4] | +4.7 [+1.6, +7.7] | +3.1 [+1.5, +4.8] | 97→99% / 100→100% / 100→100% |
+| BAYES | -1.0 | +4.2 [-4.2, +12.6] | -6.8 [-16.5, +2.9] | -0.2 [-7.2, +6.7] | 75→82% / 81→77% / 83→87% |
+| HMM | **+5.9** | +12.2 [+7.5, +16.9] | +4.0 [+1.9, +6.1] | +1.6 [+0.6, +2.5] | 99→100% / 100→100% / 100→100% |
+| QL | -3.3 | -1.2 [-10.5, +8.0] | -7.5 [-16.5, +1.5] | -1.1 [-9.4, +7.2] | 74→79% / 73→67% / 83→86% |
+| CSP | -1.2 | +3.8 [-4.6, +12.3] | -6.2 [-14.9, +2.4] | -1.2 [-9.3, +6.9] | 78→83% / 76→73% / 74→74% |
+| LOGIC | -1.3 | +1.5 [-5.5, +8.6] | -5.2 [-13.7, +3.2] | -0.3 [-8.8, +8.2] | 82→81% / 74→76% / 73→72% |
+| GA | +5.7 | +6.6 [-0.9, +14.1] | +4.9 [-3.7, +13.4] | +5.5 [-2.6, +13.7] | 85→88% / 62→61% / 53→60% |
 
-   * B1 cannot use a reveal (it ignores observations) — exactly 0 saving.
-   * B2 gains little (~1 shell; confidence intervals mostly include 0).
-   * P0 is slightly *harmed* against evasive E1/E2: without prediction, a
-     reveal anchors its belief on the stale pre-move position.
-   * P1 gains the most (25.3 shells on average; 43 % of the E2 cost) because
-     its uniform-motion filter cannot track a dodging ship without the
-     occasional collapse; P3 gains 10.7.
-   * P2 gains 12.6 shells vs E0 (25 %), 4.9 vs E1 (15 %) and 2.7 vs E2
-     (10 %) — helpful in every case, with a CI strictly above 0, but smaller
-     when the matched model already predicts the evasion well.  In absolute
-     average shells over enemies at 1/30, P2 is 29.9 vs 36.6 without reveal
-     (about 18 % lower).
+   **Reveal helps the agents that already predict movement.**  GAME, LP and
+   HMM save shells against all three enemies with 95 % CIs above zero —
+   biggest against the random drifter E0 (+12.2 to +16.0 shells), where a
+   revealed position constrains a large uniform belief.  GA also benefits
+   (+4.9 to +6.6 shells, though its CIs include zero).  SEARCH, BAYES, QL,
+   CSP and LOGIC show no reliable gain from rare reveals (savings near zero or
+   negative, CIs spanning zero); the occasional extra hit does not change
+   their elimination/search strategy enough to offset game-to-game noise.
+   The per-setting CSV is `results/failure_reveal_help.csv`; the plot is
+   `results/reveal_help.png`.
 
 ---
 
@@ -631,28 +740,41 @@ Written to `results/failure_analysis.txt` plus the dedicated CSVs/plots.
 * **Game logic is separated from presentation**: `Game` knows nothing about
   agents or Tk; `Match` coordinates game + agent + timing; the GUI/console
   only read public fields and call `Match.step()`.
-* **One enemy rule shared by environment and inference**: `action_probabilities`
-  is the only implementation of the movement law.  The environment evaluates
-  one row, the belief agent builds the full table; a test asserts they agree
-  to machine precision for all enemies and memories.
-* **Vectorisation**: transition tables are immutable numpy arrays built once;
-  belief prediction is one `bincount` over all legal transitions; belief
-  updates are boolean matrix operations on a precomputed `(S, C)` cover
-  matrix.  Resulting single-core decision times are around a millisecond per
-  turn (see `decision_time.png`).
-* **Why B2 can lose to B1 in Mode A**: B2 sweeps efficiently until first
-  contact, but after a hit/reveal it greedily cycles expanding rings around a
-  stale anchor; an evading ship leaves the anchor and the cyclic ring pattern
-  wastes many shells.  Mode-B radar resets the anchor every turn, making B2
-  strong there.
-* **Why P0 collapses**: without a prediction step the filter only eliminates
-  states; if the ship evades and repeated misses invalidate all surviving
-  states, the belief resets to uniform.
-* **Why P3 is worse than P2**: randomly exploring cells whose marginals are
-  within a tolerance wastes salvos on clearly suboptimal cells; the failure
-  analysis quantifies this as tolerance grows.
+* **One enemy rule shared by environment and inference**:
+  `action_probabilities` is the only implementation of the movement law.  The
+  environment evaluates one row, predictive agents build the full table; a
+  test asserts they agree to machine precision for all enemies and memories.
+* **Each agent is a small textbook module**: one file per course topic, short
+  step comments and pure helpers that can be explained and unit-tested
+  independently.  `agents.py` only dispatches.
+* **Why GAME, LP and HMM are strongest**: they explicitly use the enemy
+  movement model (`GAME` in a depth-2 game tree, `LP` in a zero-sum
+  hide-and-seek LP, `HMM` in Bayes + forward prediction).  `BAYES` has the
+  measurement update but no motion model, and the remaining agents focus on
+  their own course algorithms without modelling enemy movement.
+* **Why HMM@E0 is the worst mismatch**: assuming uniform random movement
+  against cautious E2 (which flees the last three salvos) ignores the strongest
+  signal in the game; the forward filter then places mass on states the real
+  enemy will never reach.  The reverse mismatch is milder.
+* **Why HMM dominates Mode B**: the radar is an extra likelihood that
+  collapses the belief to a tiny neighbourhood every turn; the HMM prediction
+  step still helps between reports, and even a low-accuracy report is
+  informative because it names a neighbour of the true head.
+* **Why BAYES entropy shrinks while HMM spreads**: a Bayes-only filter can
+  only eliminate states on misses (entropy decreases); HMM adds the
+  transition prediction `P(s' | s)` that spreads probability to reachable
+  next states (entropy stays higher).
+* **LP without SciPy**: `battleship/simplex.py` implements the simplex
+  tableau and the standard zero-sum game transformation (`Ax >= 1, x >= 0`)
+  in pure Python; tiny negative probabilities from floating-point error are
+  clamped before sampling.
+* **Logic entailment**: the CNF knowledge base and DPLL solver are tiny and
+  inspectable; unit propagation keeps the base assignment when a query is
+  tested, so entailed cells are actually derived.
+* **GA training**: weights are evolved offline from seeded games and saved in
+  `results/ga_genome.json`; the agent falls back to sensible default weights
+  if the file is missing.
 * **Complexity**: the belief vector has `4n^2` entries (O(n^2)); the dense
-  cover matrix and pairwise distance matrix have O(n^4) entries, which is
-  fine for typical boards (tens of KiB up to a few MiB) and documented in
-  `spatial_cost.csv`.  Prediction is O(number of legal transitions) = O(n^2)
-  per action table with numpy vectorisation.
+  cover matrix and pairwise distance matrix have O(n^4) entries, fine for
+  typical boards (tens of KiB up to a few MiB) and documented in
+  `spatial_cost.csv`.

@@ -127,13 +127,13 @@ def test_exp1_task_counts_and_parameters() -> None:
 
     mismatch = build_exp1_mismatch_tasks(seed=11, games=7)
     assert len(mismatch) == len(ENEMIES) * len(ENEMIES) * 2
-    assert all(t.agent == "P2" and t.assumed_enemy is not None for t in mismatch)
+    assert all(t.agent == "HMM" and t.assumed_enemy is not None for t in mismatch)
     labels = {t.label() for t in mismatch}
-    assert "P2" in labels  # matched rows have no suffix
-    assert "P2@E1" in labels
+    assert "HMM" in labels  # matched rows have no suffix
+    assert "HMM@E1" in labels
     # Mismatch label uses @assumed only when different from real enemy.
     row = next(t for t in mismatch if t.assumed_enemy == "E0" and t.enemy == "E2")
-    assert row.label() == "P2@E0"
+    assert row.label() == "HMM@E0"
     assert row.config().effective_assumed_enemy == "E0"
 
 
@@ -160,7 +160,7 @@ def test_exp2_task_counts() -> None:
 def test_worker_is_deterministic_and_schema_complete() -> None:
     task = Task(
         experiment="unit",
-        agent="P2",
+        agent="HMM",
         enemy="E1",
         mode="A",
         n=6,
@@ -186,22 +186,22 @@ def test_worker_is_deterministic_and_schema_complete() -> None:
         assert column in a["row"]
     for column in experiments.PER_GAME_COLUMNS:
         assert column in a["per_game"][0]
-    # Belief entries = 4*n^2 for belief agents, 0 for baselines.
+    # Belief entries = 4*n^2 for belief agents, 0 for non-belief agents.
     assert a["row"]["belief_entries"] == 4 * 6 * 6
-    base = _run_task(Task(experiment="unit", agent="B1", enemy="E0", mode="A", n=6, k=2, ship_hp=2, max_turns=15, seed=5, n_games=2))
+    base = _run_task(Task(experiment="unit", agent="QL", enemy="E0", mode="A", n=6, k=2, ship_hp=2, max_turns=15, seed=5, n_games=2))
     assert base["row"]["belief_entries"] == 0
     assert base["row"]["assumed_model"] == ""
     # Entropy sums: at least one decision recorded per game.
     assert float(np.sum(a["entropy_count"])) == sum(r["turns"] for r in a["per_game"])
 
 
-def test_p2_is_matched_when_task_assumes_default() -> None:
-    cfg = Task(experiment="unit", agent="P2", enemy="E2").config()
+def test_hmm_is_matched_when_task_assumes_default() -> None:
+    cfg = Task(experiment="unit", agent="HMM", enemy="E2").config()
     assert cfg.effective_assumed_enemy == "E2"
-    task = Task(experiment="unit", agent="P2", enemy="E2")
+    task = Task(experiment="unit", agent="HMM", enemy="E2")
     assert task.assumed_model(cfg) == "E2"
-    task_m = Task(experiment="unit", agent="P2", enemy="E2", assumed_enemy="E0")
-    assert task_m.label() == "P2@E0"
+    task_m = Task(experiment="unit", agent="HMM", enemy="E2", assumed_enemy="E0")
+    assert task_m.label() == "HMM@E0"
     assert task_m.assumed_model(task_m.config()) == "E0"
 
 
@@ -234,27 +234,28 @@ def _sweep_row(
 
 def test_balanced_summary_selects_highest_qualifying_score() -> None:
     rows = []
-    # Sweep "x": P2=20 vs baseline 100, 10 turns -> improvement 80 %, qualifies.
-    # Point "a" has P2=40 -> improvement 60 %, point "b" P2=20 -> 80 %.
-    for value, p2 in (("a", 40.0), ("b", 20.0)):
+    # Other agents average (100 + 150) / 2 = 125 shells.
+    # Point "a" HMM=40 -> improvement 68 %, point "b" HMM=20 -> 84 %.
+    for value, hmm in (("a", 40.0), ("b", 20.0)):
         for enemy in ENEMIES:
-            rows.append(_sweep_row("x", value, "B1", enemy, 100.0, success=0.9))
-            rows.append(_sweep_row("x", value, "B2", enemy, 150.0, success=0.9))
-            rows.append(_sweep_row("x", value, "P2", enemy, p2, success=0.99, turns=10.0))
+            rows.append(_sweep_row("x", value, "QL", enemy, 100.0, success=0.9))
+            rows.append(_sweep_row("x", value, "GA", enemy, 150.0, success=0.9))
+            rows.append(_sweep_row("x", value, "HMM", enemy, hmm, success=0.99, turns=10.0))
     summary = build_balanced_summary(rows)
     by_value = {r["sweep_value"]: r for r in summary}
-    assert by_value["a"]["improvement"] == pytest.approx(0.6)
-    assert by_value["b"]["improvement"] == pytest.approx(0.8)
+    assert by_value["a"]["improvement"] == pytest.approx(0.68)
+    assert by_value["b"]["improvement"] == pytest.approx(0.84)
+    assert by_value["b"]["best_agent"] == "HMM"
     assert by_value["b"]["selected"] is True
     assert by_value["a"]["selected"] is False
     # Score penalises trivially short games (turns < 10).
     rows_short = [
-        _sweep_row("x", "b", "B1", "E0", 100.0, success=0.5),
-        _sweep_row("x", "b", "B2", "E0", 150.0, success=0.5),
-        _sweep_row("x", "b", "P2", "E0", 20.0, success=0.99, turns=2.0),
+        _sweep_row("x", "b", "QL", "E0", 100.0, success=0.5),
+        _sweep_row("x", "b", "GA", "E0", 150.0, success=0.5),
+        _sweep_row("x", "b", "HMM", "E0", 20.0, success=0.99, turns=2.0),
     ]
     short = build_balanced_summary(rows_short)[0]
-    assert short["score"] == pytest.approx(0.8 * 0.2)
+    assert short["score"] == pytest.approx(0.84 * 0.2)
     assert short["qualifies"] is False
     assert short["selected"] is True  # fallback when nothing qualifies
 
@@ -264,7 +265,7 @@ def test_balanced_summary_selects_highest_qualifying_score() -> None:
 # ---------------------------------------------------------------------------
 def test_write_csv_and_plots(tmp_path: Path) -> None:
     main_rows = []
-    for agent in ("B1", "B2", "P2"):
+    for agent in ("QL", "GA", "HMM"):
         for enemy in ENEMIES:
             for mode in ("A", "B"):
                 main_rows.append(
@@ -273,7 +274,7 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
                         "agent": agent,
                         "enemy": enemy,
                         "mode": mode,
-                        "mean_shells": 20.0 if agent == "P2" else 100.0,
+                        "mean_shells": 20.0 if agent == "HMM" else 100.0,
                         "time_per_turn_ms": 0.5,
                         "time_per_game_ms": 5.0,
                     }
@@ -294,7 +295,7 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
     sweep_rows = []
     for sweep, points in (("ship_hp", [("1", 1.0), ("2", 2.0)]), ("k", [("1", 1.0), ("3", 3.0)])):
         for label, num in points:
-            for agent in ("B1", "B2", "P2"):
+            for agent in ("QL", "GA", "HMM"):
                 for enemy in ENEMIES:
                     sweep_rows.append(
                         {
@@ -309,7 +310,7 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
                     )
     entropy_rows = [
         {"agent": agent, "enemy": "E2", "mode": "A", "turn": t, "mean_entropy": 9.0 - 0.5 * t}
-        for agent in ("P0", "P2")
+        for agent in ("BAYES", "HMM")
         for t in (1, 2, 3)
     ]
     spatial_rows = [
@@ -318,7 +319,7 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
     ]
     streak_rows = [
         {
-            "agent": "P2",
+            "agent": "HMM",
             "enemy": "E2",
             "mode": "A",
             "miss_streak": s,
@@ -327,14 +328,9 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
         }
         for s in (1, 2, 3)
     ]
-    tol_rows = [
-        {"agent": agent, "p3_tolerance": tol, "mean_shells": 20 + 100 * tol}
-        for agent in ("P2", "P3")
-        for tol in ((0.0,) if agent == "P2" else (0.0, 0.05, 0.1))
-    ]
     reveal_rows = [
         {"agent": agent, "enemy": enemy, "improvement_shells": 1.0}
-        for agent in ("B1", "P2")
+        for agent in ("SEARCH", "HMM")
         for enemy in ENEMIES
     ]
     write_csv(tmp_path / "exp1_main.csv", main_rows, ["experiment", "agent", "enemy", "mode", "mean_shells", "time_per_turn_ms", "time_per_game_ms"])
@@ -343,7 +339,6 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
     write_csv(tmp_path / "belief_entropy.csv", entropy_rows, ["agent", "enemy", "mode", "turn", "mean_entropy"])
     write_csv(tmp_path / "spatial_cost.csv", spatial_rows, ["n", "table_memory_bytes", "time_per_turn_ms"])
     write_csv(tmp_path / "entropy_miss_streaks.csv", streak_rows, ["agent", "enemy", "mode", "miss_streak", "mean_entropy", "uniform_entropy"])
-    write_csv(tmp_path / "p3_tolerance_sweep.csv", tol_rows, ["agent", "p3_tolerance", "mean_shells"])
     write_csv(tmp_path / "failure_reveal_help.csv", reveal_rows, ["agent", "enemy", "improvement_shells"])
 
     written = plots.make_all_plots(tmp_path)
@@ -356,7 +351,6 @@ def test_write_csv_and_plots(tmp_path: Path) -> None:
         "belief_entropy.png",
         "spatial_cost.png",
         "entropy_miss_streaks.png",
-        "p3_tolerance.png",
         "reveal_help.png",
     }
     for path in written:
@@ -411,7 +405,7 @@ def test_failure_reveal_help_rows_paired_and_ci() -> None:
             )
         results.append(
             {
-                "row": {"agent": "P2", "enemy": "E2", "reveal_p": reveal_p},
+                "row": {"agent": "HMM", "enemy": "E2", "reveal_p": reveal_p},
                 "per_game": per_game,
             }
         )
@@ -431,7 +425,7 @@ def test_failure_entropy_streak_simulation() -> None:
     from battleship.config import Config
 
     cfg = Config(n=5, k=1, ship_hp=10, max_turns=10, mode="A", enemy="E2", reveal_p=0.0, seed=1)
-    rows, games = failure_analysis.simulate_entropy_after_misses(cfg, games=4, seed=1, agent="P2")
+    rows, games = failure_analysis.simulate_entropy_after_misses(cfg, games=4, seed=1, agent="HMM")
     assert len(games) == 4
     assert rows, "expected at least one miss streak observation"
     assert all(1 <= int(r["miss_streak"]) <= failure_analysis.MAX_STREAK_BUCKET for r in rows)
@@ -454,25 +448,24 @@ def test_failure_report_text_contains_sections() -> None:
                 "success_rate": 0.9,
             }
         ],
-        e2_rows=[
-            {"agent": "P2", "enemy": "E2", "mode": "A", "mean_shells": 20.0, "success_rate": 1.0, "mean_turns": 7.0}
-        ],
-        tolerance_rows=[
-            {"agent": "P3", "p3_tolerance": 0.05, "mean_shells": 25.0, "success_rate": 1.0}
+        hmm_rows=[
+            {"agent_label": "HMM", "assumed_model": "E2", "enemy": "E2", "mode": "A", "mean_shells": 20.0, "success_rate": 1.0, "mean_turns": 7.0}
         ],
         streak_rows=[
-            {"agent": "P2", "enemy": "E2", "miss_streak": 1, "mean_entropy": 6.0, "uniform_entropy": 8.49},
-            {"agent": "P2", "enemy": "E2", "miss_streak": 15, "mean_entropy": 8.1, "uniform_entropy": 8.49},
+            {"agent": "BAYES", "enemy": "E2", "miss_streak": 1, "mean_entropy": 6.0, "uniform_entropy": 8.49},
+            {"agent": "BAYES", "enemy": "E2", "miss_streak": 15, "mean_entropy": 4.1, "uniform_entropy": 8.49},
+            {"agent": "HMM", "enemy": "E2", "miss_streak": 1, "mean_entropy": 6.5, "uniform_entropy": 8.49},
+            {"agent": "HMM", "enemy": "E2", "miss_streak": 15, "mean_entropy": 8.1, "uniform_entropy": 8.49},
         ],
         reveal_rows=[
-            {"agent": "P2", "enemy": "E0", "improvement_shells": 2.0},
-            {"agent": "P2", "enemy": "E1", "improvement_shells": 1.0},
-            {"agent": "P2", "enemy": "E2", "improvement_shells": 0.0},
+            {"agent": "HMM", "enemy": "E0", "improvement_shells": 2.0},
+            {"agent": "HMM", "enemy": "E1", "improvement_shells": 1.0},
+            {"agent": "HMM", "enemy": "E2", "improvement_shells": 0.0},
         ],
         games=100,
     )
     assert "1) Wrong assumed movement model" in text
-    assert "2) E2 vs P2 vs P3" in text
+    assert "2) HMM movement models vs E2" in text
     assert "3) Belief entropy" in text
     assert "4) Benefit of reveal_p" in text
     assert "100" in text

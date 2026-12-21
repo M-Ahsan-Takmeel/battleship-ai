@@ -7,7 +7,7 @@ Package layout
 ``transitions`` vectorised transition tables (numpy)
 ``enemies``     shared enemy action-probability function, belief propagation, radar
 ``game``        headless game engine (salvo, reveal, enemy move, radar)
-``agents``      B1, B2, P0, P1, P2, P3 firing agents
+``agents``      the nine syllabus-aligned firing agents
 ``match``       Match coordinator (game + agent + timing)
 ``metrics``     statistics (CI, Wilson interval, entropy)
 ``experiments`` multiprocessing experiment runner (headless)

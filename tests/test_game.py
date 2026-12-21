@@ -47,7 +47,7 @@ def play_fixed(config: Config, seed: int, game_index: int, turns: int, salvo_fn)
 # Salvo damage, sinking, validation
 # ---------------------------------------------------------------------------
 def test_salvo_deals_up_to_two_damage() -> None:
-    cfg = Config(n=6, k=2, ship_hp=5, max_turns=30, agent="B1", enemy="E0", seed=5)
+    cfg = Config(n=6, k=2, ship_hp=5, max_turns=30, agent="HMM", enemy="E0", seed=5)
     game = Game(cfg)
     head, tail = game.head, game.tail
     out = game.play_turn([head, tail])
@@ -68,7 +68,7 @@ def test_salvo_deals_up_to_two_damage() -> None:
 
 
 def test_single_hit_deals_one_damage() -> None:
-    cfg = Config(n=6, k=3, ship_hp=3, max_turns=30, agent="B1", enemy="E0", seed=5)
+    cfg = Config(n=6, k=3, ship_hp=3, max_turns=30, agent="HMM", enemy="E0", seed=5)
     game = Game(cfg)
     head, tail = game.head, game.tail
     others = filler_cells(game, {head, tail}, 2)
@@ -81,7 +81,7 @@ def test_single_hit_deals_one_damage() -> None:
 @pytest.mark.parametrize("ship_hp", [1, 2, 3, 4, 5])
 def test_sunk_at_zero_hp_for_several_hp_values(ship_hp: int) -> None:
     cfg = Config(
-        n=6, k=2, ship_hp=ship_hp, max_turns=30, agent="B1", enemy="E0", seed=9
+        n=6, k=2, ship_hp=ship_hp, max_turns=30, agent="HMM", enemy="E0", seed=9
     )
     game = Game(cfg)
     outcomes = []
@@ -102,7 +102,7 @@ def test_sunk_at_zero_hp_for_several_hp_values(ship_hp: int) -> None:
 
 
 def test_hits_never_exceed_two_and_hp_not_negative() -> None:
-    cfg = Config(n=5, k=4, ship_hp=1, max_turns=10, agent="B1", enemy="E0", seed=1)
+    cfg = Config(n=5, k=4, ship_hp=1, max_turns=10, agent="HMM", enemy="E0", seed=1)
     game = Game(cfg)
     salvo = [game.head, game.tail] + filler_cells(game, {game.head, game.tail}, 2)
     out = game.play_turn(salvo)
@@ -111,7 +111,7 @@ def test_hits_never_exceed_two_and_hp_not_negative() -> None:
 
 
 def test_distinct_shells_and_validity_enforced() -> None:
-    cfg = Config(n=5, k=2, ship_hp=3, max_turns=10, agent="B1", enemy="E0", seed=3)
+    cfg = Config(n=5, k=2, ship_hp=3, max_turns=10, agent="HMM", enemy="E0", seed=3)
     game = Game(cfg)
     state_before = game.state
     with pytest.raises(ValueError):
@@ -137,7 +137,7 @@ def test_game_moves_obey_geometry(allow_backward: bool) -> None:
     n = 6
     cfg = Config(
         n=n, k=2, ship_hp=10_000, max_turns=25, mode="A",
-        agent="B1", enemy="E0", allow_backward=allow_backward,
+        agent="HMM", enemy="E0", allow_backward=allow_backward,
     )
     tables = get_tables(n, allow_backward)
     actions_seen = set()
@@ -191,7 +191,7 @@ def test_game_moves_obey_geometry(allow_backward: bool) -> None:
 
 
 def test_turn_limit_ends_game() -> None:
-    cfg = Config(n=6, k=1, ship_hp=1000, max_turns=4, agent="B1", enemy="E0", seed=2)
+    cfg = Config(n=6, k=1, ship_hp=1000, max_turns=4, agent="HMM", enemy="E0", seed=2)
     game = Game(cfg)
     outcomes = []
     while not game.done:
@@ -211,7 +211,7 @@ def test_reveal_rate_about_one_in_thirty() -> None:
     n = 6
     cfg = Config(
         n=n, k=1, ship_hp=1_000_000, max_turns=60, mode="A",
-        reveal_p=1.0 / 30.0, agent="B1", enemy="E0",
+        reveal_p=1.0 / 30.0, agent="HMM", enemy="E0",
     )
     reveals = 0
     salvos = 0
@@ -233,7 +233,7 @@ def test_reveal_rate_about_one_in_thirty() -> None:
 
 
 def test_reveal_probability_extremes() -> None:
-    base = Config(n=6, k=1, ship_hp=1000, max_turns=5, agent="B1", enemy="E0")
+    base = Config(n=6, k=1, ship_hp=1000, max_turns=5, agent="HMM", enemy="E0")
     game0 = Game(base.with_(reveal_p=0.0), seed=1)
     game1 = Game(base.with_(reveal_p=1.0), seed=1)
     for t in range(5):
@@ -250,7 +250,7 @@ def test_mode_b_radar_accuracy_about_70_percent() -> None:
     n = 6
     cfg = Config(
         n=n, k=1, ship_hp=1_000_000, max_turns=60, mode="B", radar_p=0.7,
-        agent="B1", enemy="E0",
+        agent="HMM", enemy="E0",
     )
     correct = 0
     total = 0
@@ -276,7 +276,7 @@ def test_mode_b_radar_accuracy_about_70_percent() -> None:
 
 
 def test_mode_a_has_no_radar_and_radar_extremes() -> None:
-    base = Config(n=6, k=1, ship_hp=1000, max_turns=6, agent="B1", enemy="E0")
+    base = Config(n=6, k=1, ship_hp=1000, max_turns=6, agent="HMM", enemy="E0")
     # Mode A never reports radar
     game_a = Game(base.with_(mode="A"), seed=5)
     for t in range(5):
@@ -323,7 +323,9 @@ def test_same_seed_same_environment_for_every_agent() -> None:
 
     base = Config(n=6, k=2, ship_hp=1000, max_turns=6, enemy="E1", seed=11)
     initial_states = set()
-    for agent in ["B1", "B2", "P0", "P1", "P2", "P3"]:
+    from battleship.config import AGENTS
+
+    for agent in AGENTS:
         m = Match(base.with_(agent=agent), seed=11, game_index=0)
         initial_states.add(m.game.state)
     assert len(initial_states) == 1
@@ -342,7 +344,7 @@ def test_same_seed_same_environment_for_every_agent() -> None:
     assert sigs[0] == sigs[1]
 
 
-@pytest.mark.parametrize("agent", ["B1", "P2"])
+@pytest.mark.parametrize("agent", ["HMM", "QL"])
 def test_same_seed_reproduces_full_match(agent: str) -> None:
     from battleship.match import Match
 
@@ -359,7 +361,7 @@ def test_same_seed_reproduces_full_match(agent: str) -> None:
 
 
 def test_initial_states_are_valid_and_vary() -> None:
-    cfg = Config(n=6, k=2, ship_hp=3, max_turns=5, agent="B1", enemy="E0")
+    cfg = Config(n=6, k=2, ship_hp=3, max_turns=5, agent="HMM", enemy="E0")
     tables = get_tables(6, False)
     starts = set()
     for game_index in range(50):

@@ -25,7 +25,7 @@ class GameResult:
     shells: int
     hp_left: int
     decision_time: float  # total agent decision time for the game (seconds)
-    entropies: list[float]  # belief entropy at each decision (empty for baselines)
+    entropies: list[float]  # belief entropy at each decision (empty if not tracked)
 
 
 def effective_agent_label(config: Config, agent_name: str | None = None) -> str:
@@ -34,7 +34,7 @@ def effective_agent_label(config: Config, agent_name: str | None = None) -> str:
     base, assumed = parse_agent_spec(name)
     if assumed is None:
         assumed = config.assumed_enemy
-    if base in BELIEF_AGENTS:
+    if base == "HMM":
         return agent_label(base, assumed, config.enemy)
     return base
 

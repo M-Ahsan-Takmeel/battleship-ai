@@ -8,10 +8,11 @@ returns 0 instead of raising ``TclError``.
 
 Features
 --------
-* Dark command-centre dashboard: icon sidebar, top bar with search, live
-  status pill and New game, four KPI cards with live sparklines, a Live
-  engagement card with board and mission panel, a Belief heatmap with legend
-  and entropy area chart, Agent-performance bars loaded from
+* Bright high-contrast command-centre dashboard: deep-navy icon sidebar,
+  top bar with search, live status pill and New game, four KPI cards with live
+  sparklines, a Live engagement card with a large board, mission panel and a
+  compact "What is this agent doing?" explainer, a Belief heatmap with symbol
+  legend and entropy area chart, Agent-performance bars loaded from
   ``results/exp1_main.csv``, a Salvo-outcomes donut and a Recent-turns log.
 * Board canvas: current shots (red hit cells, grey miss dots, older salvos
   faded), reveal highlights, human selection outlines and an optional
@@ -19,14 +20,15 @@ Features
   heading and spanning the two ship cells (grid fallback if Pillow/image
   loading is unavailable).
 * Belief heatmap: per-cell marginal probability for belief agents, with a
-  show toggle, max-marginal read-out and dark-blue-to-green ramp.
+  show toggle, max-marginal read-out and a light-sky-to-deep-blue ramp.
 * Mode A only: hit/miss feedback on every salvo plus the rare pre-move
   reveal; its probability is editable in the Settings drawer.
-* Agents page: selectable roster of B1/B2/P0-P3/Human with short descriptions
-  and a Mode A / reveal-probability explainer.
-* Mission-control drawer (Settings): agent, enemy, board, reveal probability,
-  P3 tolerance, speed, reveal and backward toggles, selected agent help,
-  and Reset / Undo / Step / Play / Fire transport controls.
+* Agents page: selectable roster of the nine syllabus agents (SEARCH, GAME,
+  LP, BAYES, HMM, QL, CSP, LOGIC, GA) plus Human, each with week/topic badges
+  and short descriptions, and a Mode A / reveal-probability explainer.
+* Mission-control drawer (Settings): agent, agent method, assumed model,
+  enemy, board, reveal probability, speed, reveal and backward toggles,
+  selected agent help, and Reset / Undo / Step / Play / Fire controls.
 * Undo: restores the state before the last turn (and pending human salvo), or
   Ctrl+Z; cleared by New game/Reset.
 """
@@ -42,8 +44,13 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .config import (
+    AGENT_FILES,
+    AGENT_METHODS,
     AGENT_NAMES,
+    AGENT_TOPICS,
+    AGENT_WEEKS,
     AGENTS,
+    DEFAULT_METHODS,
     DEFAULT_REVEAL_P,
     ENEMIES,
     Config,
@@ -68,51 +75,53 @@ except Exception as exc:  # pragma: no cover - depends on the Python build
 # ---------------------------------------------------------------------------
 # Colours, fonts and pure drawing helpers (unit-tested without a display)
 # ---------------------------------------------------------------------------
-# Dashboard design tokens (dark "command centre" theme).
-APP_BG = "#141414"
-SHELL_BG = "#171717"
-SIDEBAR_BG = "#1b1b1b"
-CARD_BG = "#202020"
-CARD_BG_ALT = "#242424"
-CARD_HEAD_BG = "#1d1d1d"
-INPUT_BG = "#1a1a1a"
-CARD_BORDER = "#2f2f2f"
-BORDER_SOFT = "#292929"
-TEXT_COLOR = "#f3f3f1"
-TEXT_SOFT = "#cfcfcb"
-MUTED_COLOR = "#8e8e8b"
-MUTED_DARK = "#676764"
-ICON_MUTED = "#777773"
-ACCENT_COLOR = "#b8f27a"  # green accent
-ACCENT_SOFT = "#26351d"
-ACCENT_INK = "#17200f"
-BLUE_COLOR = "#7c9cff"
-BLUE_SOFT = "#1e2740"
-ORANGE_COLOR = "#ff8b45"
-ORANGE_SOFT = "#3a2a20"
-RED_COLOR = "#ff6666"
-PURPLE_COLOR = "#a78bfa"
-YELLOW_COLOR = "#f4c65b"
+# Dashboard design tokens (bright, high-contrast "command centre" theme for
+# projectors: deep-navy sidebar + soft off-white canvas + white cards + dark
+# ink + accessible saturated accents).
+APP_BG = "#eaf0f7"
+SHELL_BG = "#eaf0f7"
+SIDEBAR_BG = "#0f2744"  # deep navy
+CARD_BG = "#ffffff"
+CARD_BG_ALT = "#f8fafc"
+CARD_HEAD_BG = "#f8fafc"
+INPUT_BG = "#ffffff"
+CARD_BORDER = "#cbd5e1"
+BORDER_SOFT = "#dbe4ee"
+TEXT_COLOR = "#0f172a"
+TEXT_SOFT = "#1e293b"
+MUTED_COLOR = "#475569"
+MUTED_DARK = "#334155"
+ICON_MUTED = "#cbd5e1"
+ACCENT_COLOR = "#047857"  # strong emerald accent
+ACCENT_SOFT = "#d1fae5"
+ACCENT_INK = "#ffffff"
+BLUE_COLOR = "#1d4ed8"
+BLUE_SOFT = "#dbeafe"
+ORANGE_COLOR = "#c2410c"
+ORANGE_SOFT = "#ffedd5"
+RED_COLOR = "#b91c1c"
+PURPLE_COLOR = "#6d28d9"
+YELLOW_COLOR = "#a16207"
 
-HEAT_LOW_COLOR = "#1e2b3d"
-HEAT_HIGH_COLOR = "#b8f27a"
+HEAT_LOW_COLOR = "#e0f2fe"
+HEAT_HIGH_COLOR = "#1e3a8a"
 
-BOARD_BG = "#1b1b1b"
-GRID_COLOR = "#2d2d2d"
-HIT_COLOR = "#ff6666"  # red
-MISS_COLOR = "#555555"  # grey
-REVEAL_COLOR = "#f4c65b"  # gold outline for a reveal
-SHIP_COLOR = "#b8f27a"  # green overlay / heading arrow when "Reveal ship"
-SELECT_COLOR = "#ff8b45"  # orange outline for human-selected cells
-UNKNOWN_CELL = "#202020"
+BOARD_BG = "#f8fafc"
+GRID_COLOR = "#94a3b8"
+HIT_COLOR = "#dc2626"  # red
+MISS_COLOR = "#475569"  # dark slate
+REVEAL_COLOR = "#b45309"  # amber outline for a reveal
+SHIP_COLOR = "#047857"  # green overlay / heading arrow when "Reveal ship"
+SELECT_COLOR = "#ea580c"  # orange outline for human-selected cells
+UNKNOWN_CELL = "#ffffff"
 
 FONT_FAMILY = "Liberation Sans"
 MONO_FAMILY = "DejaVu Sans Mono"
 
-BOARD_SIZE = 360
-BOARD_MARGIN = 8
-HEAT_SIZE = 224
-HEAT_MARGIN = 6
+BOARD_SIZE = 380
+BOARD_MARGIN = 10
+HEAT_SIZE = 210
+HEAT_MARGIN = 8
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
@@ -121,27 +130,41 @@ ACTION_NAMES = ("forward", "left", "right", "backward")
 HEADING_NAMES = ("N", "E", "S", "W")
 
 AGENT_DESCRIPTIONS: dict[str, str] = {
-    "B1": "random baseline",
-    "B2": "last-known baseline",
-    "P0": "no prediction",
-    "P1": "random-motion model",
-    "P2": "matched model",
-    "P3": "matched + tolerance",
+    "SEARCH": "BFS / DFS / UCS / A*",
+    "GAME": "Minimax / expectiminimax / alpha-beta",
+    "LP": "Mixed strategy via simplex",
+    "BAYES": "Bayesian network filter",
+    "HMM": "HMM forward / matched model",
+    "QL": "Q-learning over MDP tactics",
+    "CSP": "AC-3 / MRV / LCV backtracking",
+    "LOGIC": "Propositional KB + DPLL SAT",
+    "GA": "Evolved scoring heuristic",
 }
 AGENT_HELP: dict[str, str] = {
-    "B1": "Random baseline — fires at uniformly random cells with no memory.",
-    "B2": "Last-known-position baseline — concentrates fire around the latest "
-    "hit or contact, without a probability model.",
-    "P0": "Belief filter with no prediction — tracks where the ship can be, "
-    "assuming it stays put between turns.",
-    "P1": "Belief filter using a uniform random-motion model (E0) to predict "
-    "the evading ship.",
-    "P2": "Belief filter using the enemy's real movement model, or the model "
-    "chosen under Assumed model.",
-    "P3": "Like P2, plus random tie-breaking among cells within the P3 "
-    "tolerance of the best cell.",
+    "SEARCH": "Search (Weeks 2–3) — treats the board as a graph and fires in "
+    "BFS, DFS, UCS or A* order; contact cells become the A* goal.",
+    "GAME": "Game theory (Weeks 4–5) — builds a depth-2 MAX-shot / MIN-enemy "
+    "tree, or expectiminimax with chance nodes, or alpha-beta pruning.",
+    "LP": "Linear programming (Weeks 5 & 11) — solves a small zero-sum "
+    "matrix game with the simplex method and samples a mixed strategy.",
+    "BAYES": "Bayesian networks (Week 6) — keeps a probability for every "
+    "hidden ship state and updates it with Bayes' rule on hits, misses and "
+    "reveals, without a motion prediction step.",
+    "HMM": "HMM forward algorithm (Week 7) — Bayesian measurement update plus "
+    "a forward prediction step through the enemy motion model; Assumed model "
+    "lets you test a wrong model.",
+    "QL": "MDP / reinforcement learning (Week 8) — tabular Q-learning chooses "
+    "between tactics (hunt, track, sweep, etc.) and updates values online.",
+    "CSP": "Constraint satisfaction (Week 10) — encodes legal ship "
+    "placements as constraints, enforces AC-3 arc consistency, then orders "
+    "shots with MRV and LCV.",
+    "LOGIC": "Logic (Week 12) — builds a propositional knowledge base of "
+    "possible ship placements and uses DPLL unit propagation to find cells "
+    "that are entailed or possible.",
+    "GA": "Genetic algorithms (Week 14) — evolves weights for a cell-scoring "
+    "heuristic; the trained genome is loaded from results/ga_genome.json.",
     "Human": "Manual control — pick k cells on the board and press Fire; "
-    "belief heatmap and entropy are shown as n/a.",
+    "the belief heatmap and entropy are shown as n/a.",
 }
 MODE_A_DETAIL = (
     "Hit/miss feedback on every salvo, plus a rare pre-move reveal. "
@@ -188,10 +211,10 @@ def salvo_cell_color(hit: bool, age: int) -> str:
 
 
 def heat_color(probability: float, vmax: float) -> str:
-    """Dark-blue-to-green colour for a belief marginal probability.
+    """Light-sky-to-deep-blue colour for a belief marginal probability.
 
-    The low end matches the dashboard card background, so empty regions of the
-    heatmap recede, while the green high end matches the accent colour.
+    Low-probability cells stay pale so they recede, while high-probability
+    cells become a strong navy that is easy to read on a projector.
     """
     if vmax <= 0.0:
         return UNKNOWN_CELL
@@ -454,7 +477,7 @@ class BattleshipApp:
             )
         self.root = root if root is not None else tk.Tk()
         self.root.title("Battleship Command - AI Evading Ship")
-        self.root.geometry("1360x820")
+        self.root.geometry("1400x880")
         self.root.minsize(1240, 790)
         self.root.configure(bg=APP_BG)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -476,7 +499,7 @@ class BattleshipApp:
         self._mode_seg_labels: dict[str, Any] = {}
         self._undo_stack: list[tuple[Match, list[int]]] = []
 
-        cfg = initial_config or Config(agent="P2", enemy="E1", mode="A", seed=12345)
+        cfg = initial_config or Config(agent="HMM", enemy="E1", mode="A", seed=12345)
         # The dashboard exposes Mode A only; keep Config/engine compatibility
         # for experiments but normalise any initial Mode-B request.
         if cfg.mode != "A":
@@ -516,7 +539,9 @@ class BattleshipApp:
         )
         self.reveal_var = tk.StringVar(value=reveal_text)
         self.max_turns_var = tk.StringVar(value=str(cfg.max_turns))
-        self.p3_tol_var = tk.StringVar(value=f"{cfg.p3_tolerance:g}")
+        self.method_var = tk.StringVar(
+            value=cfg.effective_method if cfg.agent in AGENT_METHODS else ""
+        )
         self.backward_var = tk.BooleanVar(value=cfg.allow_backward)
         self.show_ship_var = tk.BooleanVar(value=False)
         self.show_belief_var = tk.BooleanVar(value=True)
@@ -545,7 +570,7 @@ class BattleshipApp:
         self.hp_sub_var = tk.StringVar(value="hull intact")
         self.entropy_tag_var = tk.StringVar(value="prior")
         self.entropy_sub_var = tk.StringVar(value="uniform prior")
-        self.mission_agent_var = tk.StringVar(value="P2")
+        self.mission_agent_var = tk.StringVar(value="HMM")
         self.mission_desc_var = tk.StringVar(value="matched model")
         self.mission_agent_help_var = tk.StringVar(
             value=AGENT_HELP["Human" if initial_human else cfg.agent]
@@ -602,7 +627,7 @@ class BattleshipApp:
             foreground=[("readonly", TEXT_COLOR), ("disabled", MUTED_DARK)],
             selectbackground=[("readonly", INPUT_BG)],
             selectforeground=[("readonly", TEXT_COLOR)],
-            arrowcolor=[("disabled", "#464643")],
+            arrowcolor=[("disabled", "#94a3b8")],
         )
         style.configure(
             "Dark.TSpinbox",
@@ -618,7 +643,7 @@ class BattleshipApp:
         style.configure(
             "Dark.Horizontal.TScale",
             background=CARD_HEAD_BG,
-            troughcolor="#2d2d2d",
+            troughcolor=CARD_BORDER,
             bordercolor=CARD_BORDER,
             lightcolor=ACCENT_COLOR,
             darkcolor=ACCENT_COLOR,
@@ -670,10 +695,10 @@ class BattleshipApp:
         **kwargs: Any,
     ) -> Any:
         palettes = {
-            "dark": ("#2b2b2b", "#383838", TEXT_SOFT, MUTED_DARK, "#232323"),
-            "accent": (ACCENT_COLOR, "#c9ff8c", ACCENT_INK, "#6c7562", "#354626"),
-            "fire": (ORANGE_COLOR, "#ffa363", "#1b1207", "#7a6a60", "#3a2a20"),
-            "soft": (ACCENT_SOFT, "#314623", ACCENT_COLOR, "#56614d", "#232323"),
+            "dark": ("#e2e8f0", "#cbd5e1", TEXT_COLOR, "#94a3b8", "#f1f5f9"),
+            "accent": (ACCENT_COLOR, "#065f46", ACCENT_INK, "#e2e8f0", "#64748b"),
+            "fire": (ORANGE_COLOR, "#9a3412", "#ffffff", "#e2e8f0", "#64748b"),
+            "soft": (ACCENT_SOFT, "#a7f3d0", ACCENT_COLOR, "#94a3b8", "#f1f5f9"),
         }
         bg, active_bg, fg, disabled_fg, _disabled_bg = palettes.get(
             kind, palettes["dark"]
@@ -703,10 +728,10 @@ class BattleshipApp:
 
     def _set_button_enabled(self, button: Any, enabled: bool) -> None:
         palettes = {
-            "dark": ("#2b2b2b", "#383838", TEXT_SOFT, MUTED_DARK, "#232323"),
-            "accent": (ACCENT_COLOR, "#c9ff8c", ACCENT_INK, "#6c7562", "#354626"),
-            "fire": (ORANGE_COLOR, "#ffa363", "#1b1207", "#7a6a60", "#3a2a20"),
-            "soft": (ACCENT_SOFT, "#314623", ACCENT_COLOR, "#56614d", "#232323"),
+            "dark": ("#e2e8f0", "#cbd5e1", TEXT_COLOR, "#94a3b8", "#f1f5f9"),
+            "accent": (ACCENT_COLOR, "#065f46", ACCENT_INK, "#e2e8f0", "#64748b"),
+            "fire": (ORANGE_COLOR, "#9a3412", "#ffffff", "#e2e8f0", "#64748b"),
+            "soft": (ACCENT_SOFT, "#a7f3d0", ACCENT_COLOR, "#94a3b8", "#f1f5f9"),
         }
         kind = self._button_kinds.get(button, "dark")
         bg, active_bg, fg, disabled_fg, disabled_bg = palettes[kind]
@@ -771,7 +796,7 @@ class BattleshipApp:
         self.app_shell = tk.Frame(
             self.root,
             bg=SHELL_BG,
-            highlightbackground="#2b2b2b",
+            highlightbackground=CARD_BORDER,
             highlightthickness=1,
         )
         self.app_shell.pack(fill="both", expand=True, padx=12, pady=5)
@@ -782,7 +807,7 @@ class BattleshipApp:
         self.main_area.pack(side="left", fill="both", expand=True, padx=(12, 12), pady=4)
         self.main_area.grid_columnconfigure(0, weight=1)
         self.main_area.grid_rowconfigure(2, minsize=410)
-        self.main_area.grid_rowconfigure(3, weight=1, minsize=192)
+        self.main_area.grid_rowconfigure(3, weight=1, minsize=180)
 
         self._build_topbar()
         self._build_kpis()
@@ -794,9 +819,9 @@ class BattleshipApp:
         footer.grid(row=4, column=0, sticky="ew", pady=(3, 0))
         self._label(
             footer,
-            "Battleship Command · Bayesian tracking dashboard · generated from results/",
+            "Battleship Command · 9-agent AI dashboard · generated from results/",
             size=8,
-            color="#5f5f5b",
+            color=MUTED_COLOR,
             bg=SHELL_BG,
         ).pack(side="right")
         self._build_drawer()
@@ -857,7 +882,7 @@ class BattleshipApp:
             highlightthickness=0,
         )
         avatar.pack(pady=(0, 8))
-        avatar.create_oval(1, 1, 35, 35, fill="#2b2b2b", outline="#3a3a3a")
+        avatar.create_oval(1, 1, 35, 35, fill="#1e3a5f", outline="#3b82f6")
         avatar.create_text(
             18, 18, text="AI", fill=ACCENT_COLOR,
             font=(FONT_FAMILY, 8, "bold"),
@@ -869,7 +894,7 @@ class BattleshipApp:
         draw_nav_icon(
             self._nav_canvases[kind],
             kind,
-            "#d8d8d4" if entering else ICON_MUTED,
+            "#ffffff" if entering else ICON_MUTED,
             False,
         )
 
@@ -891,7 +916,7 @@ class BattleshipApp:
             )
         if self._current_view == "agents":
             return (
-                "Agent roster · compare the six algorithms and Human, then "
+                "Agent roster · nine syllabus agents + Human, then "
                 "press New game to deploy"
             )
         if self._current_view == "battle":
@@ -928,7 +953,7 @@ class BattleshipApp:
         self._main_row.grid_columnconfigure(0, weight=8)
         self._main_row.grid_columnconfigure(1, weight=5)
         self.main_area.grid_rowconfigure(2, minsize=410, weight=0)
-        self.main_area.grid_rowconfigure(3, minsize=192, weight=1)
+        self.main_area.grid_rowconfigure(3, minsize=180, weight=1)
         self.main_area.grid_rowconfigure(1, minsize=0)
         self._board_size = BOARD_SIZE
         if view == "agents":
@@ -1057,7 +1082,7 @@ class BattleshipApp:
         self.status_pill_frame = tk.Frame(
             actions,
             bg=ACCENT_SOFT,
-            highlightbackground="#3c562b",
+            highlightbackground=ACCENT_COLOR,
             highlightthickness=1,
         )
         self.status_pill_frame.pack(side="left", padx=(0, 8))
@@ -1079,8 +1104,8 @@ class BattleshipApp:
             actions,
             text="⚙",
             command=self._toggle_drawer,
-            bg="#212121",
-            activebackground="#2f2f2f",
+            bg=CARD_BG,
+            activebackground=CARD_BG_ALT,
             fg=TEXT_SOFT,
             activeforeground=TEXT_COLOR,
             relief="flat",
@@ -1147,7 +1172,7 @@ class BattleshipApp:
             row.grid_columnconfigure(index, weight=1, uniform="kpi")
             card = tk.Frame(
                 row,
-                bg="#212121",
+                bg=CARD_BG,
                 highlightbackground=CARD_BORDER,
                 highlightthickness=1,
                 height=78,
@@ -1159,10 +1184,10 @@ class BattleshipApp:
                 padx=(0, 10) if index < len(specs) - 1 else 0,
             )
             card.grid_propagate(False)
-            top = tk.Frame(card, bg="#212121")
+            top = tk.Frame(card, bg=CARD_BG)
             top.pack(fill="x", padx=12, pady=(8, 0))
             self._label(
-                top, caption, size=9, color=MUTED_COLOR, bg="#212121"
+                top, caption, size=9, color=MUTED_COLOR, bg=CARD_BG
             ).pack(side="left")
             tag_lbl = tk.Label(
                 top,
@@ -1181,21 +1206,21 @@ class BattleshipApp:
                 textvariable=value_var,
                 size=19,
                 bold=True,
-                bg="#212121",
+                bg=CARD_BG,
             ).pack(anchor="w", padx=12, pady=(2, 0))
             self._label(
                 card,
                 textvariable=sub_var,
                 size=8,
                 color=MUTED_DARK,
-                bg="#212121",
+                bg=CARD_BG,
             ).pack(anchor="w", padx=12, pady=(1, 0))
 
             spark = tk.Canvas(
                 card,
                 width=84,
                 height=28,
-                bg="#212121",
+                bg=CARD_BG,
                 highlightthickness=0,
             )
             spark.place(relx=1.0, rely=1.0, x=-8, y=-6, anchor="se")
@@ -1230,14 +1255,14 @@ class BattleshipApp:
             "Salvo history and reveal contacts on the board",
         )
         seg = tk.Frame(
-            head, bg="#191919", highlightbackground=BORDER_SOFT, highlightthickness=1
+            head, bg=CARD_HEAD_BG, highlightbackground=BORDER_SOFT, highlightthickness=1
         )
         seg.pack(side="right", anchor="n", padx=(0, 2))
         lbl = tk.Label(
             seg,
             text="Mode A only",
-            bg="#2d2d2d",
-            fg=TEXT_COLOR,
+            bg=ACCENT_SOFT,
+            fg=ACCENT_COLOR,
             font=(FONT_FAMILY, 8),
             padx=8,
             pady=3,
@@ -1267,7 +1292,7 @@ class BattleshipApp:
         board_shell = tk.Frame(
             board_wrap,
             bg=BOARD_BG,
-            highlightbackground="#303030",
+            highlightbackground=CARD_BORDER,
             highlightthickness=1,
         )
         self.board_canvas = tk.Canvas(
@@ -1315,7 +1340,7 @@ class BattleshipApp:
         self.mission_status_pill = tk.Frame(
             top,
             bg=ACCENT_SOFT,
-            highlightbackground="#3c562b",
+            highlightbackground=ACCENT_COLOR,
             highlightthickness=1,
         )
         self.mission_status_pill.pack(side="right", anchor="n")
@@ -1333,16 +1358,31 @@ class BattleshipApp:
         )
         self.mission_status_lbl.pack(side="left", padx=(0, 8), pady=4)
 
-        self._label(
+        what_box = tk.Frame(
             parent,
-            textvariable=self.mission_agent_help_var,
+            bg=CARD_HEAD_BG,
+            highlightbackground=BORDER_SOFT,
+            highlightthickness=1,
+        )
+        what_box.pack(fill="x", pady=(4, 0))
+        self._label(
+            what_box,
+            "WHAT IS THIS AGENT DOING?",
             size=7,
-            color=MUTED_COLOR,
-            bg=CARD_BG,
-            wraplength=330,
+            color=ACCENT_COLOR,
+            bg=CARD_HEAD_BG,
+            bold=True,
+        ).pack(anchor="w", padx=8, pady=(5, 0))
+        self._label(
+            what_box,
+            textvariable=self.mission_agent_help_var,
+            size=8,
+            color=MUTED_DARK,
+            bg=CARD_HEAD_BG,
+            wraplength=288,
             justify="left",
             anchor="w",
-        ).pack(fill="x", pady=(3, 0))
+        ).pack(fill="x", padx=8, pady=(1, 5))
 
         metrics = tk.Frame(parent, bg=CARD_BG)
         metrics.pack(fill="x", pady=(5, 0))
@@ -1358,7 +1398,7 @@ class BattleshipApp:
             row, col = divmod(index, 2)
             box = tk.Frame(
                 metrics,
-                bg="#1e1e1e",
+                bg=CARD_BG_ALT,
                 highlightbackground=BORDER_SOFT,
                 highlightthickness=1,
             )
@@ -1370,21 +1410,21 @@ class BattleshipApp:
                 pady=(0, 4),
             )
             self._label(
-                box, caption, size=7, color=MUTED_DARK, bg="#1e1e1e"
+                box, caption, size=7, color=MUTED_DARK, bg=CARD_BG_ALT
             ).pack(anchor="w", padx=8, pady=(5, 0))
             self._label(
                 box,
                 textvariable=variable,
                 size=9,
                 bold=True,
-                bg="#1e1e1e",
+                bg=CARD_BG_ALT,
             ).pack(anchor="w", padx=8, pady=(1, 5))
 
         self.ship_caption_var = tk.StringVar(value="EVADING SHIP · HIDDEN")
         self.ship_visual_canvas = tk.Canvas(
             parent,
             height=98,
-            bg="#181818",
+            bg=CARD_BG_ALT,
             highlightbackground=BORDER_SOFT,
             highlightthickness=1,
         )
@@ -1505,7 +1545,7 @@ class BattleshipApp:
         heat_shell = tk.Frame(
             heat_wrap,
             bg=BOARD_BG,
-            highlightbackground="#303030",
+            highlightbackground=CARD_BORDER,
             highlightthickness=1,
         )
         self.heat_canvas = tk.Canvas(
@@ -1526,7 +1566,7 @@ class BattleshipApp:
             legend, "PROBABILITY", size=7, color=MUTED_COLOR, bg=CARD_BG
         ).pack(anchor="w")
         gradient = tk.Canvas(
-            legend, width=150, height=8, bg=CARD_BG, highlightthickness=0
+            legend, width=108, height=8, bg=CARD_BG, highlightthickness=0
         )
         gradient.pack(anchor="w", fill="x", pady=(4, 2))
         gradient.bind("<Configure>", lambda _event: self._draw_heat_gradient())
@@ -1557,9 +1597,9 @@ class BattleshipApp:
             size=7,
             color=MUTED_COLOR,
             bg=CARD_HEAD_BG,
-            wraplength=118,
+            wraplength=104,
             justify="left",
-        ).pack(anchor="w", padx=7, pady=5)
+        ).pack(anchor="w", padx=4, pady=5)
 
         note2 = tk.Frame(
             legend,
@@ -1570,13 +1610,13 @@ class BattleshipApp:
         note2.pack(fill="x", pady=(0, 5))
         self._label(
             note2,
-            "Gold reveal · Red hit",
+            "Symbols: amber frame = reveal · red fill = hit · grey dot = miss",
             size=7,
             color=MUTED_DARK,
             bg=CARD_HEAD_BG,
-            wraplength=118,
+            wraplength=104,
             justify="left",
-        ).pack(anchor="w", padx=7, pady=4)
+        ).pack(anchor="w", padx=4, pady=4)
 
         checks = tk.Frame(legend, bg=CARD_BG)
         checks.pack(fill="x")
@@ -1586,14 +1626,14 @@ class BattleshipApp:
             self.show_belief_var,
             command=self._draw_heatmap,
             bg=CARD_BG,
-        ).pack(side="left", padx=(0, 4))
+        ).pack(anchor="w")
         self._checkbutton(
             checks,
             "Reveal ship",
             self.show_ship_var,
             command=self._draw_board,
             bg=CARD_BG,
-        ).pack(side="left")
+        ).pack(anchor="w")
 
         entropy_box = tk.Frame(card, bg=CARD_BG)
         entropy_box.pack(fill="both", expand=True, padx=16, pady=(0, 8))
@@ -1640,7 +1680,7 @@ class BattleshipApp:
         )
         seg = tk.Frame(
             perf_head,
-            bg="#191919",
+            bg=CARD_HEAD_BG,
             highlightbackground=BORDER_SOFT,
             highlightthickness=1,
         )
@@ -1649,7 +1689,7 @@ class BattleshipApp:
             lbl = tk.Label(
                 seg,
                 text=caption,
-                bg="#191919",
+                bg=CARD_HEAD_BG,
                 fg=MUTED_COLOR,
                 font=(FONT_FAMILY, 8),
                 padx=8,
@@ -1690,7 +1730,7 @@ class BattleshipApp:
         outcome_rows = (
             ("Misses", ACCENT_COLOR, self.outcome_miss_var),
             ("Hits", ORANGE_COLOR, self.outcome_hit_var),
-            ("Reveals", "#5a5a56", self.outcome_reveal_var),
+            ("Reveals", PURPLE_COLOR, self.outcome_reveal_var),
         )
         for caption, color, variable in outcome_rows:
             item = tk.Frame(outcome_list, bg=CARD_BG)
@@ -1729,7 +1769,7 @@ class BattleshipApp:
         ).pack(side="left")
         self._label(
             header,
-            "  Six algorithms + Human — pick one, then press New game",
+            "  Nine syllabus agents + Human — pick one, then press New game",
             size=8,
             color=MUTED_COLOR,
             bg=SHELL_BG,
@@ -1748,7 +1788,7 @@ class BattleshipApp:
         grid.pack(fill="both", expand=True)
         for col in range(4):
             grid.grid_columnconfigure(col, weight=1, uniform="agent_col")
-        for row in range(2):
+        for row in range(3):
             grid.grid_rowconfigure(row, weight=1, uniform="agent_row")
 
         self._agent_cards: dict[str, tuple[Any, Any]] = {}
@@ -1773,19 +1813,10 @@ class BattleshipApp:
             top = tk.Frame(inner, bg=CARD_BG)
             top.pack(fill="x")
             if key == "Human":
-                badge_text, badge_bg, badge_fg = "HUMAN", BLUE_SOFT, BLUE_COLOR
-            elif key in ("B1", "B2"):
-                badge_text, badge_bg, badge_fg = (
-                    "BASELINE",
-                    "#262626",
-                    MUTED_COLOR,
-                )
+                badge_text, badge_bg, badge_fg = "MANUAL", BLUE_SOFT, BLUE_COLOR
             else:
-                badge_text, badge_bg, badge_fg = (
-                    "BELIEF",
-                    ACCENT_SOFT,
-                    ACCENT_COLOR,
-                )
+                badge_text = AGENT_WEEKS.get(key, "SYLLABUS")
+                badge_bg, badge_fg = BLUE_SOFT, BLUE_COLOR
             tk.Label(
                 top,
                 text=badge_text,
@@ -1810,6 +1841,15 @@ class BattleshipApp:
                 bold=True,
                 bg=CARD_BG,
             ).pack(anchor="w", pady=(7, 0))
+            if key in AGENT_TOPICS:
+                self._label(
+                    inner,
+                    AGENT_TOPICS[key],
+                    size=8,
+                    color=ACCENT_COLOR,
+                    bg=CARD_BG,
+                    bold=True,
+                ).pack(anchor="w", pady=(1, 0))
             self._label(
                 inner,
                 AGENT_HELP[key],
@@ -1838,7 +1878,7 @@ class BattleshipApp:
             highlightbackground=CARD_BORDER,
             highlightthickness=1,
         )
-        mode_card.grid(row=1, column=3, sticky="nsew")
+        mode_card.grid(row=2, column=2, columnspan=2, sticky="nsew")
         inner = tk.Frame(mode_card, bg=CARD_BG)
         inner.pack(fill="both", expand=True, padx=12, pady=10)
         tk.Label(
@@ -1877,7 +1917,7 @@ class BattleshipApp:
         self.drawer = tk.Frame(
             self.main_area,
             bg=CARD_HEAD_BG,
-            highlightbackground="#3a3a3a",
+            highlightbackground=CARD_BORDER,
             highlightthickness=1,
         )
         head = tk.Frame(self.drawer, bg=CARD_HEAD_BG)
@@ -1899,7 +1939,7 @@ class BattleshipApp:
             text="×",
             command=self._close_drawer,
             bg=CARD_HEAD_BG,
-            activebackground="#2e2e2e",
+            activebackground=CARD_BORDER,
             fg=MUTED_COLOR,
             activeforeground=TEXT_COLOR,
             relief="flat",
@@ -2076,16 +2116,23 @@ class BattleshipApp:
                 style="Dark.TSpinbox",
             ),
         )
-        field(
+        self.method_combo = field(
             1,
             5,
-            "P3 tolerance",
-            lambda parent: self._dark_entry(parent, self.p3_tol_var),
+            "Agent method",
+            lambda parent: ttk.Combobox(
+                parent,
+                textvariable=self.method_var,
+                values=list(AGENT_METHODS.get(self.agent_var.get(), ())),
+                state="readonly",
+                width=14,
+                style="Dark.TCombobox",
+            ),
         )
 
         help_box = tk.Frame(
             grid,
-            bg="#181818",
+            bg=CARD_BG_ALT,
             highlightbackground=BORDER_SOFT,
             highlightthickness=1,
         )
@@ -2093,19 +2140,19 @@ class BattleshipApp:
             row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0)
         )
         self._label(
-            help_box, "SELECTED AGENT", size=7, color=MUTED_DARK, bg="#181818"
+            help_box, "SELECTED AGENT", size=7, color=MUTED_DARK, bg=CARD_BG_ALT
         ).pack(anchor="w", padx=8, pady=(5, 0))
         self._label(
             help_box,
             textvariable=self.drawer_agent_help_var,
             size=7,
             color=TEXT_SOFT,
-            bg="#181818",
+            bg=CARD_BG_ALT,
             wraplength=330,
             justify="left",
         ).pack(anchor="w", padx=8, pady=(1, 3))
         self._label(
-            help_box, "MODE A ONLY", size=7, color=MUTED_DARK, bg="#181818"
+            help_box, "MODE A ONLY", size=7, color=MUTED_DARK, bg=CARD_BG_ALT
         ).pack(anchor="w", padx=8, pady=(2, 0))
         self._label(
             help_box,
@@ -2114,7 +2161,7 @@ class BattleshipApp:
             "ship (default 1/30).",
             size=7,
             color=MUTED_COLOR,
-            bg="#181818",
+            bg=CARD_BG_ALT,
             wraplength=330,
             justify="left",
         ).pack(anchor="w", padx=8, pady=(1, 5))
@@ -2187,20 +2234,20 @@ class BattleshipApp:
 
         status_box = tk.Frame(
             self.drawer,
-            bg="#181818",
+            bg=CARD_BG_ALT,
             highlightbackground=BORDER_SOFT,
             highlightthickness=1,
         )
         status_box.pack(fill="x", padx=14, pady=(8, 4))
         self._label(
-            status_box, "GAME STATUS", size=7, color=MUTED_DARK, bg="#181818"
+            status_box, "GAME STATUS", size=7, color=MUTED_DARK, bg=CARD_BG_ALT
         ).pack(anchor="w", padx=8, pady=(5, 0))
         self._label(
             status_box,
             textvariable=self.outcome_var,
             size=8,
             color=TEXT_SOFT,
-            bg="#181818",
+            bg=CARD_BG_ALT,
             wraplength=340,
             justify="left",
         ).pack(anchor="w", padx=8, pady=(1, 6))
@@ -2227,7 +2274,7 @@ class BattleshipApp:
             bd=0,
             highlightthickness=1,
             highlightbackground=CARD_BORDER,
-            highlightcolor="#4a4a4a",
+            highlightcolor=BLUE_COLOR,
             font=(FONT_FAMILY, 9),
         )
 
@@ -2260,10 +2307,22 @@ class BattleshipApp:
     # -- helpers: settings ---------------------------------------------------
     def _update_agent_dependent_widgets(self) -> None:
         agent = self.agent_var.get().strip()
-        supports_assumed = agent in ("P2", "P3")
+        supports_assumed = agent == "HMM"
         self.assumed_combo.configure(
             state="readonly" if supports_assumed else "disabled"
         )
+        methods = AGENT_METHODS.get(agent, ())
+        if hasattr(self, "method_combo"):
+            self.method_combo.configure(
+                values=list(methods),
+                state="readonly" if methods else "disabled",
+            )
+        current = self.method_var.get().strip().lower()
+        if methods:
+            if current not in methods:
+                self.method_var.set(DEFAULT_METHODS.get(agent, methods[0]))
+        else:
+            self.method_var.set("")
 
     def _update_agent_cards(self) -> None:
         selected = self.agent_var.get().strip()
@@ -2303,8 +2362,8 @@ class BattleshipApp:
         for key, label in self._perf_seg_labels.items():
             active = key == metric
             label.configure(
-                bg="#2d2d2d" if active else "#191919",
-                fg=TEXT_COLOR if active else MUTED_COLOR,
+                bg=ACCENT_SOFT if active else CARD_HEAD_BG,
+                fg=ACCENT_COLOR if active else MUTED_COLOR,
             )
         self._draw_performance()
 
@@ -2312,7 +2371,7 @@ class BattleshipApp:
         """Validate controls and build the immutable Config (no game logic)."""
         agent_choice = self.agent_var.get().strip()
         human = agent_choice == "Human"
-        agent = "P2" if human else agent_choice
+        agent = "HMM" if human else agent_choice
 
         def read_int(var: Any, name: str, minimum: int) -> int:
             text = str(var.get()).strip()
@@ -2332,17 +2391,12 @@ class BattleshipApp:
         seed = read_int(self.seed_var, "seed", 0)
         max_turns = read_int(self.max_turns_var, "max_turns", 1)
         reveal_p = parse_probability(self.reveal_var.get())
-        try:
-            p3_tolerance = float(str(self.p3_tol_var.get()).strip())
-        except ValueError as exc:
-            raise ValueError("p3_tolerance must be a number") from exc
-        if not math.isfinite(p3_tolerance) or p3_tolerance < 0.0:
-            raise ValueError("p3_tolerance must be a finite number >= 0")
 
         assumed_text = self.assumed_var.get().strip()
         assumed_enemy: str | None = None
-        if agent in ("P2", "P3") and assumed_text not in ("", "auto"):
+        if agent == "HMM" and assumed_text not in ("", "auto"):
             assumed_enemy = assumed_text
+        method = self.method_var.get().strip().lower()
 
         cfg = Config(
             n=n,
@@ -2355,7 +2409,7 @@ class BattleshipApp:
             agent=agent,
             enemy=self.enemy_var.get(),
             assumed_enemy=assumed_enemy,
-            p3_tolerance=p3_tolerance,
+            agent_method=method,
             seed=seed,
         )
         return cfg, human
@@ -2561,14 +2615,14 @@ class BattleshipApp:
                 5,
                 text=grid_label(i),
                 font=(FONT_FAMILY, 7),
-                fill="#686864",
+                fill=MUTED_COLOR,
             )
             y_canvas.create_text(
                 7,
                 pos,
                 text=str(i + 1),
                 font=(FONT_FAMILY, 7),
-                fill="#686864",
+                fill=MUTED_COLOR,
             )
 
     def _draw_board(self) -> None:
@@ -2640,7 +2694,7 @@ class BattleshipApp:
                             cy - r,
                             cx + r,
                             cy + r,
-                            outline="#ffecec",
+                            outline="#ffffff",
                             width=2,
                         )
                 else:
@@ -2759,14 +2813,14 @@ class BattleshipApp:
                 5,
                 text=grid_label(i),
                 font=(FONT_FAMILY, 6),
-                fill="#62625f",
+                fill=MUTED_COLOR,
             )
             self.heat_y_labels.create_text(
                 6,
                 pos,
                 text=str(i + 1),
                 font=(FONT_FAMILY, 6),
-                fill="#62625f",
+                fill=MUTED_COLOR,
             )
 
     def _draw_heat_gradient(self) -> None:
@@ -2832,7 +2886,7 @@ class BattleshipApp:
             self.heat_max_var.set("—")
             self.legend_scale_hi_var.set("max")
             self.legend_note_var.set(
-                f"{match.agent_label} is a baseline without a belief state."
+                f"{match.agent_label} does not track a belief distribution."
             )
         elif marginals is not None:
             entropy = agent.belief_entropy
@@ -2867,14 +2921,14 @@ class BattleshipApp:
                 if has_belief and marginals is not None:
                     fill = heat_color(float(marginals[row * n + col]), vmax)
                 else:
-                    fill = "#1c1c1c"
+                    fill = "#e2e8f0"
                 canvas.create_rectangle(
                     x0,
                     y0,
                     x0 + cell,
                     y0 + cell,
                     fill=fill,
-                    outline="#161616",
+                    outline=CARD_BORDER,
                     width=1,
                 )
 
@@ -2899,7 +2953,7 @@ class BattleshipApp:
             canvas.create_text(
                 HEAT_SIZE / 2,
                 HEAT_SIZE / 2,
-                text=f"{match.agent_label} is a baseline\n(no belief over states)",
+                text=f"{match.agent_label}\n(no belief over states)",
                 font=(FONT_FAMILY, 9),
                 fill=MUTED_COLOR,
                 justify="center",
@@ -2923,7 +2977,7 @@ class BattleshipApp:
             cy - radius,
             cx + radius,
             cy + radius,
-            outline="#33422a",
+            outline=CARD_BORDER,
             dash=(3, 3),
         )
         target_height = 82
@@ -2952,12 +3006,12 @@ class BattleshipApp:
     @staticmethod
     def _tone_colors(tone: str) -> tuple[str, str, str]:
         if tone == "blue":
-            return BLUE_SOFT, "#33446e", BLUE_COLOR
+            return BLUE_SOFT, BLUE_COLOR, BLUE_COLOR
         if tone == "orange":
-            return ORANGE_SOFT, "#5a4030", ORANGE_COLOR
+            return ORANGE_SOFT, ORANGE_COLOR, ORANGE_COLOR
         if tone == "muted":
-            return "#262626", "#3a3a3a", MUTED_COLOR
-        return ACCENT_SOFT, "#3c562b", ACCENT_COLOR
+            return CARD_BG_ALT, CARD_BORDER, MUTED_COLOR
+        return ACCENT_SOFT, ACCENT_COLOR, ACCENT_COLOR
 
     @staticmethod
     def _apply_pill_tone(
@@ -2990,7 +3044,7 @@ class BattleshipApp:
         elif self.human:
             entropy_text = "n/a (human)"
         else:
-            entropy_text = "n/a (baseline)"
+            entropy_text = "n/a (no belief)"
         self.entropy_var.set(entropy_text)
         self.outcome_var.set(match.result_summary())
 
@@ -3018,15 +3072,15 @@ class BattleshipApp:
         self.mission_agent_var.set("Human" if self.human else base_agent)
         if self.human:
             desc = "manual control"
-        elif base_agent in ("P2", "P3"):
+        elif base_agent == "HMM":
             if assumed and assumed != cfg.enemy:
                 desc = f"assuming {assumed}"
-            elif base_agent == "P3":
-                desc = "matched + tolerance"
             else:
                 desc = "matched model"
         else:
             desc = AGENT_DESCRIPTIONS.get(base_agent, "")
+            if base_agent in AGENT_METHODS:
+                desc = f"{desc} · {cfg.effective_method}"
         self.mission_desc_var.set(desc)
         self.mission_agent_help_var.set(
             AGENT_HELP["Human"] if self.human else AGENT_HELP.get(base_agent, "")
@@ -3079,7 +3133,7 @@ class BattleshipApp:
                 )
             )
         for _mode_key, mode_lbl in self._mode_seg_labels.items():
-            mode_lbl.configure(bg="#2d2d2d", fg=TEXT_COLOR)
+            mode_lbl.configure(bg=ACCENT_SOFT, fg=ACCENT_COLOR)
 
         # KPI tags/subtitles.
         turn = g.turn
@@ -3148,7 +3202,7 @@ class BattleshipApp:
             self.entropy_sub_var.set("human control")
         else:
             self.entropy_tag_var.set("n/a")
-            self.entropy_sub_var.set("baseline agent")
+            self.entropy_sub_var.set("agent has no belief")
         self._style_tag("turn", ACCENT_SOFT, ACCENT_COLOR)
         self._style_tag("shells", ACCENT_SOFT, ACCENT_COLOR)
         self._style_tag("entropy", ACCENT_SOFT, ACCENT_COLOR)
@@ -3239,7 +3293,7 @@ class BattleshipApp:
         series = getattr(self, "_spark_series", {}).get(key, [])
         if not series:
             canvas.create_line(
-                2, height / 2, width - 2, height / 2, fill="#333333", width=2
+                2, height / 2, width - 2, height / 2, fill=CARD_BORDER, width=2
             )
             return
         if len(series) == 1:
@@ -3296,7 +3350,7 @@ class BattleshipApp:
         for row in range(1, 4):
             y = height * row / 4.0
             canvas.create_line(
-                0, y, width, y, fill="#292929", width=1
+                0, y, width, y, fill=BORDER_SOFT, width=1
             )
 
         agent = match.agent
@@ -3305,7 +3359,7 @@ class BattleshipApp:
             message = (
                 "Human mode · no belief entropy"
                 if self.human
-                else "Baseline agent · no belief entropy"
+                else "Agent has no belief entropy"
             )
             canvas.create_text(
                 width / 2.0,
@@ -3350,7 +3404,7 @@ class BattleshipApp:
         # Uniform-prior reference line.
         prior_y = y_for(uniform)
         canvas.create_line(
-            0, prior_y, width, prior_y, fill="#494a45", width=1, dash=(3, 3)
+            0, prior_y, width, prior_y, fill=MUTED_COLOR, width=1, dash=(3, 3)
         )
 
         count = len(entropies)
@@ -3368,7 +3422,7 @@ class BattleshipApp:
                 fill_coords.extend((x, y))
             fill_coords.extend((xs[-1], height - pad_bottom))
             canvas.create_polygon(
-                fill_coords, fill="#26361d", outline=""
+                fill_coords, fill="#bbf7d0", outline=""
             )
         line_coords: list[float] = []
         for x, y in zip(xs, ys):
@@ -3408,8 +3462,8 @@ class BattleshipApp:
         for key, label in self._perf_seg_labels.items():
             active = key == metric
             label.configure(
-                bg="#2d2d2d" if active else "#191919",
-                fg=TEXT_COLOR if active else MUTED_COLOR,
+                bg=ACCENT_SOFT if active else CARD_HEAD_BG,
+                fg=ACCENT_COLOR if active else MUTED_COLOR,
             )
 
         if not rows:
@@ -3464,12 +3518,12 @@ class BattleshipApp:
                 rounded_points(track_x, y0, track_x + track_w, y1, 3.6),
                 smooth=True,
                 splinesteps=8,
-                fill="#2a2a2a",
+                fill="#e2e8f0",
                 outline="",
             )
             fraction = max(0.0, min(1.0, values[index] / max_value))
             fill_w = max(4.0, track_w * fraction)
-            fill_color = ACCENT_COLOR if is_best else "#73736e"
+            fill_color = ACCENT_COLOR if is_best else BLUE_COLOR
             canvas.create_polygon(
                 rounded_points(track_x, y0, track_x + fill_w, y1, 3.6),
                 smooth=True,
@@ -3516,13 +3570,13 @@ class BattleshipApp:
         segments = (
             (misses, ACCENT_COLOR),
             (hits, ORANGE_COLOR),
-            (reveal_count, "#3b3b3b"),
+            (reveal_count, PURPLE_COLOR),
         )
         total = sum(count for count, _color in segments)
         if total <= 0:
             canvas.create_arc(
                 *bbox, start=0, extent=360, style="arc",
-                outline="#2a2a2a", width=11,
+                outline=CARD_BORDER, width=11,
             )
         else:
             start = 90.0
@@ -3604,7 +3658,7 @@ class BattleshipApp:
                 if outcome.damage > 0
                 else "all miss"
             )
-            dot = RED_COLOR if outcome.damage > 0 else "#5a5a56"
+            dot = RED_COLOR if outcome.damage > 0 else MUTED_COLOR
             entropy_txt = "n/a"
             if (
                 match.agent is not None
@@ -3631,7 +3685,7 @@ class BattleshipApp:
                     reveal_title = "Reveal report"
                 entries.append(
                     (
-                        "#5a5a56",
+                        PURPLE_COLOR,
                         reveal_title,
                         "pre-move position",
                         time_text,
@@ -3696,7 +3750,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="python -m battleship.gui",
         description="Tkinter GUI for Battleship AI (initial settings can be passed as options).",
     )
-    parser.add_argument("--agent", choices=list(AGENTS) + ["Human"], default="P2")
+    parser.add_argument("--agent", choices=list(AGENTS) + ["Human"], default="HMM")
+    parser.add_argument("--agent-method", default="", help="algorithm variant for SEARCH (bfs/dfs/ucs/astar) or GAME (minimax/expectiminimax/alphabeta)")
     parser.add_argument("--assumed-enemy", choices=ENEMIES, default=None)
     parser.add_argument("--enemy", choices=ENEMIES, default="E1")
     parser.add_argument("--mode", choices=("A",), default="A")
@@ -3729,9 +3784,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode=args.mode,
             reveal_p=args.reveal_p,
             allow_backward=args.allow_backward,
-            agent="P2" if initial_human else args.agent,
+            agent="HMM" if initial_human else args.agent,
             enemy=args.enemy,
             assumed_enemy=args.assumed_enemy,
+            agent_method=args.agent_method,
             seed=args.seed,
         )
     except (ValueError, TypeError) as exc:
@@ -3741,7 +3797,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:
         print(
             f"No display available ({exc}). Use the console demo instead: "
-            "python -m battleship.play --agent P2 --enemy E1 --mode A --seed 3",
+            "python -m battleship.play --agent HMM --enemy E1 --mode A --seed 3",
             file=sys.stderr,
         )
         return 0

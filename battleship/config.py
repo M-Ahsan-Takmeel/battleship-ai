@@ -19,20 +19,83 @@ from typing import Any
 #: Enemy model identifiers used everywhere (real enemies and assumed models).
 ENEMIES: tuple[str, ...] = ("E0", "E1", "E2")
 
-#: Belief / baseline agent identifiers.
-AGENTS: tuple[str, ...] = ("B1", "B2", "P0", "P1", "P2", "P3")
+#: The nine syllabus-aligned firing agents.
+AGENTS: tuple[str, ...] = (
+    "SEARCH",
+    "GAME",
+    "LP",
+    "BAYES",
+    "HMM",
+    "QL",
+    "CSP",
+    "LOGIC",
+    "GA",
+)
 
-#: Agents that maintain a belief distribution over the 4*n^2 hidden states.
-BELIEF_AGENTS: tuple[str, ...] = ("P0", "P1", "P2", "P3")
+#: Agents that expose an explicit belief distribution to plots and the GUI.
+BELIEF_AGENTS: tuple[str, ...] = ("BAYES", "HMM")
 
-#: Human readable long names (used by the GUI and the README).
+#: Human readable names (used by the GUI, README and course mapping).
 AGENT_NAMES: dict[str, str] = {
-    "B1": "B1 Random Salvo",
-    "B2": "B2 Last-Known-Position",
-    "P0": "P0 Belief (no prediction)",
-    "P1": "P1 Belief (random-motion model)",
-    "P2": "P2 Belief (matched model)",
-    "P3": "P3 Belief (matched + tolerance)",
+    "SEARCH": "SEARCH · BFS / DFS / UCS / A*",
+    "GAME": "GAME · Minimax / Expectiminimax / Alpha-Beta",
+    "LP": "LP · Mixed Strategy (Simplex)",
+    "BAYES": "BAYES · Bayesian Network Filter",
+    "HMM": "HMM · Hidden Markov Forward",
+    "QL": "QL · Q-Learning (MDP / RL)",
+    "CSP": "CSP · AC-3 / MRV / LCV",
+    "LOGIC": "LOGIC · Propositional / FOL KB",
+    "GA": "GA · Genetic Algorithm Heuristic",
+}
+
+#: Course week labels shown on the GUI agent cards and in docs.
+AGENT_WEEKS: dict[str, str] = {
+    "SEARCH": "Weeks 2–3",
+    "GAME": "Weeks 4–5",
+    "LP": "Weeks 5 & 11",
+    "BAYES": "Week 6",
+    "HMM": "Week 7",
+    "QL": "Week 8",
+    "CSP": "Week 10",
+    "LOGIC": "Week 12",
+    "GA": "Week 14",
+}
+
+#: Short course topic names.
+AGENT_TOPICS: dict[str, str] = {
+    "SEARCH": "Search",
+    "GAME": "Game Theory",
+    "LP": "Linear Programming",
+    "BAYES": "Bayesian Networks",
+    "HMM": "HMM Forward",
+    "QL": "MDP / RL",
+    "CSP": "CSP",
+    "LOGIC": "Logic",
+    "GA": "Genetic Algorithms",
+}
+
+#: Selectable algorithm methods (empty means use the agent default).
+AGENT_METHODS: dict[str, tuple[str, ...]] = {
+    "SEARCH": ("bfs", "dfs", "ucs", "astar"),
+    "GAME": ("minimax", "expectiminimax", "alphabeta"),
+}
+
+DEFAULT_METHODS: dict[str, str] = {
+    "SEARCH": "astar",
+    "GAME": "alphabeta",
+}
+
+#: Source file implementing each agent (shown in docs and Settings).
+AGENT_FILES: dict[str, str] = {
+    "SEARCH": "battleship/search_agent.py",
+    "GAME": "battleship/game_theory_agent.py",
+    "LP": "battleship/lp_agent.py + battleship/simplex.py",
+    "BAYES": "battleship/bayes_agent.py",
+    "HMM": "battleship/hmm_agent.py",
+    "QL": "battleship/qlearning_agent.py",
+    "CSP": "battleship/csp_agent.py",
+    "LOGIC": "battleship/logic_agent.py",
+    "GA": "battleship/ga_agent.py",
 }
 
 ENEMY_NAMES: dict[str, str] = {
@@ -75,12 +138,13 @@ class Config:
     enemy:
         Real enemy identifier (one of :data:`ENEMIES`).
     assumed_enemy:
-        Optional enemy model assumed by a belief agent (used for P2/P3
-        mismatch experiments, e.g. ``P2@E1`` against a real E2).  ``None``
-        means "assume the real enemy".
-    p3_tolerance:
-        Absolute marginal-probability tolerance used by P3 to pick randomly
-        among nearly equal cells.
+        Optional enemy model assumed by the HMM agent (used for mismatch
+        experiments, e.g. ``HMM@E1`` against a real E2).  ``None`` means
+        "assume the real enemy".
+    agent_method:
+        Optional algorithm variant for agents that offer several methods
+        (:data:`AGENT_METHODS`, e.g. ``"astar"`` for SEARCH or
+        ``"alphabeta"`` for GAME).  Empty uses :data:`DEFAULT_METHODS`.
     seed:
         Base random seed.  Experiment game ``i`` uses the seed pair
         ``(seed, i)`` via ``numpy.random.SeedSequence([seed, i])``.
@@ -97,10 +161,10 @@ class Config:
     allow_backward: bool = False
 
     # --- agents / enemies --------------------------------------------------
-    agent: str = "P2"
+    agent: str = "HMM"
     enemy: str = "E1"
     assumed_enemy: str | None = None
-    p3_tolerance: float = 0.05
+    agent_method: str = ""
 
     # --- reproducibility ---------------------------------------------------
     seed: int = 12345
@@ -132,8 +196,16 @@ class Config:
                 f"assumed_enemy must be None or one of {ENEMIES}, "
                 f"got {self.assumed_enemy!r}"
             )
-        if float(self.p3_tolerance) < 0.0:
-            raise ValueError("p3_tolerance must be >= 0")
+        if not isinstance(self.agent_method, str):
+            raise TypeError("agent_method must be a string")
+        method = self.agent_method.strip().lower()
+        allowed = AGENT_METHODS.get(self.agent, ())
+        if method:
+            if method not in allowed:
+                raise ValueError(
+                    f"agent_method {self.agent_method!r} is not valid for "
+                    f"{self.agent}; choose from {allowed or ('',)}"
+                )
         if not isinstance(self.seed, int) or self.seed < 0:
             raise ValueError("seed must be a non-negative integer")
 
@@ -150,8 +222,15 @@ class Config:
 
     @property
     def effective_assumed_enemy(self) -> str:
-        """Enemy model a belief agent should assume (defaults to the real one)."""
+        """Enemy model a predictive agent should assume (defaults to real)."""
         return self.assumed_enemy if self.assumed_enemy is not None else self.enemy
+
+    @property
+    def effective_method(self) -> str:
+        """Algorithm method for agents that offer choices (empty otherwise)."""
+        if self.agent_method.strip():
+            return self.agent_method.strip().lower()
+        return DEFAULT_METHODS.get(self.agent, "")
 
     def with_(self, **changes: Any) -> "Config":
         """Return a validated copy of this config with ``changes`` applied."""
@@ -169,7 +248,7 @@ def config_from_dict(values: dict[str, Any]) -> Config:
 
 
 def agent_label(agent: str, assumed_enemy: str | None, real_enemy: str) -> str:
-    """Human-readable agent label, e.g. ``P2`` or ``P2@E1``.
+    """Human-readable agent label, e.g. ``HMM`` or ``HMM@E1``.
 
     A suffix ``@Ex`` is added only when the assumed model differs from the
     real enemy (which is exactly the mismatch case).

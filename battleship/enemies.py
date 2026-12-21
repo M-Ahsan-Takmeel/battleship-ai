@@ -4,7 +4,7 @@ There is exactly **one** function that turns the enemy rules into action
 probabilities: :func:`action_probabilities`.  The environment samples the real
 ship's move from it, and the belief-tracking agents push their belief through
 the same function (for their assumed enemy model).  Therefore the matched
-model ``P2`` uses exactly the transition kernel that generated the data.
+model ``HMM`` uses exactly the transition kernel that generated the data.
 
 Enemy rules (all move uniformly at random when no salvo has been seen yet)
 ---------------------------------------------------------------------------

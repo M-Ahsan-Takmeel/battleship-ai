@@ -1,0 +1,22 @@
+{
+  "feature_names": [
+    "prior",
+    "contact",
+    "parity"
+  ],
+  "genome": [
+    0.558488,
+    0.324691,
+    0.11682
+  ],
+  "training": {
+    "population": 8,
+    "generations": 4,
+    "games_per_genome": 4,
+    "seed": 12345,
+    "n": 8,
+    "k": 3,
+    "enemy": "E1",
+    "best_fitness": -64.5
+  }
+}

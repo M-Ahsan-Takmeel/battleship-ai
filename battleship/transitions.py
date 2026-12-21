@@ -19,7 +19,7 @@ Table shapes
     marginals (``belief @ cover``) and for hit/miss updates.
 ``dist_matrix[c1, c2]``
     Manhattan distance between any two cells.  Used by the enemy models and
-    by B2 ring ordering.
+    by the shared transition-table layout.
 """
 
 from __future__ import annotations

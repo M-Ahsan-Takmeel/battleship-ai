@@ -128,13 +128,13 @@ def _make_app(initial: Config):
 
 def test_gui_app_agent_step_play_pause_and_heatmap_toggle() -> None:
     cfg = Config(
-        n=6, k=2, ship_hp=2, max_turns=12, agent="P2", enemy="E2", mode="A", seed=3
+        n=6, k=2, ship_hp=2, max_turns=12, agent="HMM", enemy="E2", mode="A", seed=3
     )
     root, app = _make_app(cfg)
     try:
         root.update()
         assert app.match is not None
-        assert app.match.agent_label == "P2"
+        assert app.match.agent_label == "HMM"
         assert "0 / 12" in app.turn_var.get()
         assert "bits" in app.entropy_var.get()
 
@@ -186,7 +186,7 @@ def test_gui_app_agent_step_play_pause_and_heatmap_toggle() -> None:
 
 def test_gui_app_human_mode_click_and_fire() -> None:
     cfg = Config(
-        n=5, k=2, ship_hp=3, max_turns=8, agent="P2", enemy="E0", mode="A", seed=1
+        n=5, k=2, ship_hp=3, max_turns=8, agent="HMM", enemy="E0", mode="A", seed=1
     )
     root, app = _make_app(cfg)
     try:
@@ -248,7 +248,7 @@ def test_gui_app_human_mode_click_and_fire() -> None:
 
 
 def test_gui_app_invalid_settings_do_not_crash() -> None:
-    cfg = Config(n=6, k=2, ship_hp=2, max_turns=10, agent="P2", enemy="E2", seed=1)
+    cfg = Config(n=6, k=2, ship_hp=2, max_turns=10, agent="HMM", enemy="E2", seed=1)
     root, app = _make_app(cfg)
     try:
         app.reveal_var.set("not-a-number")
@@ -270,21 +270,31 @@ def test_gui_app_invalid_settings_do_not_crash() -> None:
         app._new_game()
         root.update()
         assert app.match.config.assumed_enemy == "E0"
-        assert app.match.agent_label == "P2@E0"
-        # P2/P3 assumed-model widget is enabled only for P2/P3.
-        app.agent_var.set("B2")
+        assert app.match.agent_label == "HMM@E0"
+        # Assumed-model widget is enabled only for HMM; the method widget is
+        # enabled only for agents with selectable algorithms.
+        app.agent_var.set("QL")
         app._on_agent_change()
         assert str(app.assumed_combo.cget("state")) == "disabled"
-        app.agent_var.set("P2")
+        assert str(app.method_combo.cget("state")) == "disabled"
+        app.agent_var.set("HMM")
         app._on_agent_change()
         assert str(app.assumed_combo.cget("state")) == "readonly"
+        assert str(app.method_combo.cget("state")) == "disabled"
+        app.agent_var.set("SEARCH")
+        app._on_agent_change()
+        assert str(app.method_combo.cget("state")) == "readonly"
+        assert app.method_var.get() == "astar"
+        app.agent_var.set("GAME")
+        app._on_agent_change()
+        assert app.method_var.get() == "alphabeta"
     finally:
         app._on_close()
 
 
 def test_gui_app_undo_restores_previous_turn_and_clears_on_new_game() -> None:
     cfg = Config(
-        n=6, k=2, ship_hp=2, max_turns=12, agent="P2", enemy="E2", mode="A", seed=3
+        n=6, k=2, ship_hp=2, max_turns=12, agent="HMM", enemy="E2", mode="A", seed=3
     )
     root, app = _make_app(cfg)
     try:
@@ -328,7 +338,7 @@ def test_gui_app_undo_restores_previous_turn_and_clears_on_new_game() -> None:
 
 def test_gui_app_mode_a_only_and_reveal_probability_editable() -> None:
     cfg = Config(
-        n=6, k=2, ship_hp=2, max_turns=10, agent="P2", enemy="E2", mode="B", seed=1
+        n=6, k=2, ship_hp=2, max_turns=10, agent="HMM", enemy="E2", mode="B", seed=1
     )
     root, app = _make_app(cfg)
     try:
@@ -356,7 +366,7 @@ def test_gui_app_mode_a_only_and_reveal_probability_editable() -> None:
 
 
 def test_gui_agents_view_is_distinct_from_settings_and_has_mode_help() -> None:
-    cfg = Config(n=6, k=2, ship_hp=2, max_turns=10, agent="P2", enemy="E2", seed=1)
+    cfg = Config(n=6, k=2, ship_hp=2, max_turns=10, agent="HMM", enemy="E2", seed=1)
     root, app = _make_app(cfg)
     try:
         root.update()
@@ -367,11 +377,11 @@ def test_gui_agents_view_is_distinct_from_settings_and_has_mode_help() -> None:
         assert app._drawer_open is False
         assert app.agents_view.winfo_manager() == "grid"
 
-        app._select_agent_from_card("P3")
+        app._select_agent_from_card("CSP")
         root.update()
-        assert app.agent_var.get() == "P3"
-        assert "P2" in app.drawer_agent_help_var.get()
-        assert "P3 selected" in app.agents_note_var.get()
+        assert app.agent_var.get() == "CSP"
+        assert "Constraint satisfaction" in app.drawer_agent_help_var.get()
+        assert "CSP selected" in app.agents_note_var.get()
         assert "Reveal probability" in gui.MODE_A_DETAIL
         assert not hasattr(gui, "MODE_B_DETAIL")
 

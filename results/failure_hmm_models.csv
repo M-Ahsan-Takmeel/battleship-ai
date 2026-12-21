@@ -1,0 +1,7 @@
+agent_label,assumed_model,enemy,mode,n_games,mean_shells,success_rate,mean_turns,time_per_turn_ms
+HMM@E0,E0,E2,A,100,60.9,0.95,20.3,1.266177196
+HMM@E1,E1,E2,A,100,35.97,1,11.99,2.28953027
+HMM,E2,E2,A,100,25.41,1,8.47,1.152709558
+HMM@E0,E0,E2,B,100,9.09,1,3.03,1.233892783
+HMM@E1,E1,E2,B,100,8.91,1,2.97,2.152939508
+HMM,E2,E2,B,100,8.88,1,2.96,1.725383722

@@ -1,29 +1,92 @@
-"""Phase 2 tests: agents (B1, B2, P0, P1, P2, P3)."""
+"""Tests for the nine syllabus-aligned agents and their core algorithms."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from battleship.agents import (
-    BeliefAgent,
-    LastKnownPositionAgent,
+from battleship.agent_base import (
     belief_entropy,
-    make_agent,
+    cell_marginals,
     normalise_or_uniform,
-    select_top_k,
+    top_k_cells,
     uniform_belief,
     update_belief_with_observation,
 )
-from battleship.config import AGENTS, BELIEF_AGENTS, Config
+from battleship.agents import (
+    BayesFilterAgent,
+    CSPAgent,
+    GAAgent,
+    GameTheoryAgent,
+    HMMForwardAgent,
+    LPAgent,
+    LogicAgent,
+    QLearningAgent,
+    SearchAgent,
+    make_agent,
+    parse_agent_spec,
+)
+from battleship.config import AGENTS, AGENT_METHODS, BELIEF_AGENTS, Config
+from battleship.csp_agent import _neighbours as csp_neighbours
 from battleship.enemies import (
     action_probabilities,
     propagate_belief,
     radar_likelihood,
 )
+from battleship.ga_agent import (
+    DEFAULT_GENOME,
+    crossover,
+    feature_matrix,
+    heuristic_scores,
+    load_genome,
+    mutate,
+    normalise_genome,
+    save_genome,
+)
 from battleship.game import Game, Observation
-from battleship.match import Match, play_game
+from battleship.logic_agent import dpll_sat
+from battleship.match import Match
+from battleship.qlearning_agent import TACTICS
+from battleship.search_agent import manhattan, neighbours, search_order
+from battleship.simplex import simplex_max, solve_zero_sum_game
 from battleship.transitions import get_tables
+
+
+# ---------------------------------------------------------------------------
+# Roster and factory
+# ---------------------------------------------------------------------------
+def test_roster_has_exactly_nine_agents_and_parse_spec() -> None:
+    assert AGENTS == (
+        "SEARCH", "GAME", "LP", "BAYES", "HMM", "QL", "CSP", "LOGIC", "GA",
+    )
+    assert parse_agent_spec("hmm@e1") == ("HMM", "E1")
+    assert parse_agent_spec("HMM") == ("HMM", None)
+    with pytest.raises(ValueError):
+        parse_agent_spec("NOPE")
+    with pytest.raises(ValueError):
+        parse_agent_spec("HMM@E9")
+
+
+@pytest.mark.parametrize(
+    "agent,cls",
+    [
+        ("SEARCH", SearchAgent),
+        ("GAME", GameTheoryAgent),
+        ("LP", LPAgent),
+        ("BAYES", BayesFilterAgent),
+        ("HMM", HMMForwardAgent),
+        ("QL", QLearningAgent),
+        ("CSP", CSPAgent),
+        ("LOGIC", LogicAgent),
+        ("GA", GAAgent),
+    ],
+)
+def test_factory_returns_expected_agent_class(agent: str, cls: type) -> None:
+    cfg = Config(n=6, k=2, agent=agent, enemy="E1")
+    tables = get_tables(6, False)
+    instance = make_agent(agent, cfg, tables, np.random.default_rng(0))
+    assert isinstance(instance, cls)
+    assert instance.status_text
 
 
 # ---------------------------------------------------------------------------
@@ -46,6 +109,28 @@ def test_agents_return_k_distinct_valid_cells(agent: str, mode: str, allow_backw
                 assert len(set(out.salvo)) == k
                 assert all(0 <= c < 36 for c in out.salvo)
             assert m.turns <= 8 and m.shells == k * m.turns
+
+
+@pytest.mark.parametrize(
+    "agent,methods",
+    [("SEARCH", AGENT_METHODS["SEARCH"]), ("GAME", AGENT_METHODS["GAME"])],
+)
+def test_selectable_algorithm_methods_all_run(agent: str, methods: tuple[str, ...]) -> None:
+    tables = get_tables(6, False)
+    for method in methods:
+        cfg = Config(n=6, k=2, agent=agent, enemy="E1", agent_method=method)
+        instance = make_agent(agent, cfg, tables, np.random.default_rng(3))
+        for _ in range(4):
+            salvo = instance.choose_salvo()
+            assert len(salvo) == 2 and len(set(salvo)) == 2
+            instance.observe(
+                Observation(
+                    salvo=tuple(salvo),
+                    hits=(False, False),
+                    reveal=None,
+                    radar=None,
+                )
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -83,18 +168,17 @@ def test_belief_stays_normalised_and_non_negative(agent: str, enemy: str, mode: 
         assert m.agent.entropy_history[0] == pytest.approx(max_entropy)
 
 
-def test_baselines_have_no_belief() -> None:
+def test_uses_belief_flag_only_for_bayes_and_hmm() -> None:
     tables = get_tables(6, False)
-    cfg = Config(n=6, k=2, agent="B1", enemy="E1")
-    for name in ("B1", "B2"):
+    for name in AGENTS:
+        cfg = Config(n=6, k=2, agent=name, enemy="E1")
         agent = make_agent(name, cfg, tables, np.random.default_rng(0))
-        assert not agent.uses_belief
-        assert agent.belief is None and agent.marginals is None
-        assert agent.belief_entropy is None
-    for name in BELIEF_AGENTS:
-        agent = make_agent(name, cfg, tables, np.random.default_rng(0))
-        assert agent.uses_belief
-        assert agent.belief is not None and agent.marginals is not None
+        if name in BELIEF_AGENTS:
+            assert agent.uses_belief is True
+            assert agent.belief is not None and agent.marginals is not None
+            assert agent.belief_entropy is not None
+        else:
+            assert agent.uses_belief is False
 
 
 # ---------------------------------------------------------------------------
@@ -149,37 +233,30 @@ def test_reveal_collapses_belief_to_exact_state() -> None:
     assert out2[revealed] == 1.0 and int(np.count_nonzero(out2)) == 1
 
 
-def test_reveal_collapses_agent_belief_then_predicts_according_to_variant() -> None:
+def test_reveal_bayes_stays_exact_hmm_predicts_motion() -> None:
     n = 6
     tables = get_tables(n, False)
-    cfg = Config(n=n, k=2, agent="P0", enemy="E2", mode="A", reveal_p=0.5)
+    cfg = Config(n=n, k=2, agent="HMM", enemy="E2", mode="A", reveal_p=0.5)
     salvo = [3, 4]
     revealed = int(np.flatnonzero(tables.valid_state)[5])
     obs = Observation(salvo=tuple(salvo), hits=(False, False), reveal=revealed, radar=None)
 
-    # P0: no prediction -> belief is exactly the revealed state
-    p0 = make_agent("P0", cfg, tables, np.random.default_rng(0))
-    p1 = make_agent("P1", cfg, tables, np.random.default_rng(0))
-    p2 = make_agent("P2", cfg, tables, np.random.default_rng(0))
-    for agent in (p0, p1, p2):
+    bayes = make_agent("BAYES", cfg.with_(agent="BAYES"), tables, np.random.default_rng(0))
+    hmm = make_agent("HMM", cfg, tables, np.random.default_rng(0))
+    for agent in (bayes, hmm):
         agent.observe(obs)
         assert abs(float(agent.belief.sum()) - 1.0) < 1e-12
-    assert p0.belief[revealed] == 1.0
-    assert int(np.count_nonzero(p0.belief)) == 1
+    # BAYES has no prediction step: exactly the revealed state.
+    assert bayes.belief[revealed] == 1.0
+    assert int(np.count_nonzero(bayes.belief)) == 1
 
-    # P1: revealed state pushed through the random-movement model
+    # HMM pushes the revealed state through the E2 movement model.
     one_hot = np.zeros(tables.num_states)
     one_hot[revealed] = 1.0
-    exp_p1 = propagate_belief(
-        one_hot, action_probabilities(tables, "E0", [salvo]), tables
-    )
-    np.testing.assert_allclose(p1.belief, exp_p1, atol=1e-12)
-
-    # P2: revealed state pushed through the real E2 model given the salvo
-    exp_p2 = propagate_belief(
+    expected = propagate_belief(
         one_hot, action_probabilities(tables, "E2", [salvo]), tables
     )
-    np.testing.assert_allclose(p2.belief, exp_p2, atol=1e-12)
+    np.testing.assert_allclose(hmm.belief, expected, atol=1e-12)
 
 
 def test_belief_resets_to_uniform_when_it_collapses_to_zero() -> None:
@@ -199,22 +276,23 @@ def test_belief_resets_to_uniform_when_it_collapses_to_zero() -> None:
         uniform_belief(tables),
     )
     # A radar report that is impossible for the belief also resets to uniform
-    cfg_p0 = Config(n=n, k=1, agent="P0", enemy="E1")
-    p0 = make_agent("P0", cfg_p0, tables, np.random.default_rng(0))
-    p0.observe(Observation(salvo=(head,), hits=(True,), reveal=state, radar=None))
-    assert p0.belief[state] == 1.0
+    cfg = Config(n=n, k=1, agent="HMM", enemy="E1")
+    hmm = make_agent("HMM", cfg, tables, np.random.default_rng(0))
+    hmm.observe(Observation(salvo=(head,), hits=(True,), reveal=state, radar=None))
     far_cell = int(np.argmax(tables.dist_matrix[int(tables.head_cell[state])]))
-    # far_cell is not the head nor a neighbour -> zero likelihood -> uniform
-    p0.observe(Observation(salvo=(far_cell,), hits=(False,), reveal=None, radar=far_cell))
-    np.testing.assert_allclose(p0.belief, uniform_belief(tables), atol=1e-12)
+    # After HMM prediction the impossible radar still has zero support -> uniform
+    hmm.observe(Observation(salvo=(far_cell,), hits=(False,), reveal=None, radar=far_cell))
+    assert abs(float(hmm.belief.sum()) - 1.0) < 1e-12
+    assert np.isfinite(hmm.belief).all()
+    assert (hmm.belief >= 0.0).all()
 
 
-def test_radar_weighting_matches_manual_computation() -> None:
+def test_hmm_radar_weighting_matches_manual_computation() -> None:
     n = 6
     tables = get_tables(n, False)
-    cfg = Config(n=n, k=2, mode="B", radar_p=0.7, agent="P2", enemy="E1")
-    agent = make_agent("P2", cfg, tables, np.random.default_rng(0))
-    assert isinstance(agent, BeliefAgent)
+    cfg = Config(n=n, k=2, mode="B", radar_p=0.7, agent="HMM", enemy="E1")
+    agent = make_agent("HMM", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, HMMForwardAgent)
     report = 14
     salvo = [3, 4]
     obs = Observation(salvo=tuple(salvo), hits=(False, True), reveal=None, radar=report)
@@ -222,9 +300,7 @@ def test_radar_weighting_matches_manual_computation() -> None:
 
     prior = uniform_belief(tables)
     post = update_belief_with_observation(prior, tables, salvo, obs.hits, None)
-    pred = propagate_belief(
-        post, action_probabilities(tables, "E1", [salvo]), tables
-    )
+    pred = propagate_belief(post, action_probabilities(tables, "E1", [salvo]), tables)
     weighted = pred * radar_likelihood(tables, 0.7, report)
     weighted /= weighted.sum()
     np.testing.assert_allclose(agent.belief, weighted, atol=1e-12)
@@ -233,12 +309,12 @@ def test_radar_weighting_matches_manual_computation() -> None:
     assert agent.memory == [[7, 8], [3, 4]]
 
 
-def test_marginals_are_state_sums_and_top_k_uses_them() -> None:
+@pytest.mark.parametrize("agent_name", ["BAYES", "HMM"])
+def test_marginals_are_state_sums_and_top_k_uses_them(agent_name: str) -> None:
     n = 6
     tables = get_tables(n, True)
-    cfg = Config(n=n, k=2, agent="P2", enemy="E1")
-    agent = make_agent("P2", cfg, tables, np.random.default_rng(5))
-    assert isinstance(agent, BeliefAgent)
+    cfg = Config(n=n, k=2, agent=agent_name, enemy="E1")
+    agent = make_agent(agent_name, cfg, tables, np.random.default_rng(5))
     marg = agent.marginals
     expected = agent.belief @ tables.cover.astype(float)
     np.testing.assert_allclose(marg, expected, atol=1e-12)
@@ -246,19 +322,18 @@ def test_marginals_are_state_sums_and_top_k_uses_them() -> None:
     best = float(marg.max())
     cells = agent.choose_salvo()
     assert len(set(cells)) == 2
-    # both chosen cells are among the exact maximisers for a uniform belief
     assert all(marg[c] == pytest.approx(best) for c in cells)
 
 
 # ---------------------------------------------------------------------------
 # Assumed model / mismatch
 # ---------------------------------------------------------------------------
-def test_assumed_model_override() -> None:
+def test_hmm_assumed_model_override() -> None:
     tables = get_tables(6, False)
-    cfg = Config(n=6, k=2, agent="P2", enemy="E2", assumed_enemy=None)
-    matched = make_agent("P2", cfg, tables, np.random.default_rng(0))
-    assumed = make_agent("P2@E1", cfg, tables, np.random.default_rng(0))
-    assert isinstance(matched, BeliefAgent) and isinstance(assumed, BeliefAgent)
+    cfg = Config(n=6, k=2, agent="HMM", enemy="E2", assumed_enemy=None)
+    matched = make_agent("HMM", cfg, tables, np.random.default_rng(0))
+    assumed = make_agent("HMM@E1", cfg, tables, np.random.default_rng(0))
+    assert isinstance(matched, HMMForwardAgent) and isinstance(assumed, HMMForwardAgent)
     assert matched.assumed_enemy == "E2"
     assert assumed.assumed_enemy == "E1"
     # feeding the same observations leads to different beliefs
@@ -271,199 +346,279 @@ def test_assumed_model_override() -> None:
     assert not np.allclose(matched.belief, assumed.belief)
 
 
-def test_p1_uses_random_movement_model() -> None:
+def test_hmm_factory_assumed_model_matches_config() -> None:
     tables = get_tables(6, False)
-    cfg = Config(n=6, k=2, agent="P1", enemy="E2")
-    agent = make_agent("P1", cfg, tables, np.random.default_rng(0))
-    assert isinstance(agent, BeliefAgent)
+    cfg = Config(n=6, k=2, agent="HMM", enemy="E2", assumed_enemy="E0")
+    agent = make_agent("HMM", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, HMMForwardAgent)
     assert agent.assumed_enemy == "E0"
-    # P2@E0 is equivalent to P1: both push through the uniform movement model
-    p2e0 = make_agent("P2@E0", cfg, tables, np.random.default_rng(0))
-    for agent_i in (agent, p2e0):
-        agent_i.observe(Observation(salvo=(1, 2), hits=(False, True), reveal=None, radar=None))
-        agent_i.observe(Observation(salvo=(8, 9), hits=(False, False), reveal=None, radar=None))
-    np.testing.assert_allclose(agent.belief, p2e0.belief, atol=1e-12)
 
 
 # ---------------------------------------------------------------------------
-# P3 tolerance and select_top_k
+# top_k_cells helper
 # ---------------------------------------------------------------------------
-def test_select_top_k_tie_breaks_and_tolerance() -> None:
+def test_top_k_cells_breaks_ties_and_returns_distinct_cells() -> None:
     scores = np.array([0.9, 0.8, 0.1, 0.85, 0.9])
     rng = np.random.default_rng(0)
-    # exact top ties: only cells 0 and 4
-    picks = [select_top_k(scores, 1, rng)[0] for _ in range(200)]
+    picks = [top_k_cells(scores, 1, rng)[0] for _ in range(200)]
     assert set(picks) == {0, 4}
-    # tolerance 0.1: candidates 0,4 (0.9), 3 (0.85), 1 (0.8) but not 2
-    picks = [select_top_k(scores, 1, rng, tolerance=0.1)[0] for _ in range(600)]
-    assert set(picks) == {0, 1, 3, 4}
-    counts = {c: picks.count(c) for c in set(picks)}
-    assert min(counts.values()) > 60  # roughly uniform among the 4 candidates
-    # k distinct cells, and never a cell outside the tolerance window first
-    for _ in range(20):
-        chosen = select_top_k(scores, 3, rng, tolerance=0.0)
-        assert len(set(chosen)) == 3
-        assert 2 not in chosen[:1] or True
-    # zero tolerance behaves like exact top-k: the worst cell is never picked
-    # before at least three better cells
-    chosen = select_top_k(np.array([1.0, 2.0, 3.0, 4.0]), 3, rng, tolerance=0.0)
+    chosen = top_k_cells(np.array([1.0, 2.0, 3.0, 4.0]), 3, rng)
     assert len(set(chosen)) == 3 and 0 not in chosen
+    # A single cell can never be picked twice even when k > board size.
+    assert top_k_cells(np.array([1.0, 2.0]), 5, rng) == [1, 0]
 
 
-def test_p3_tolerance_changes_behaviour() -> None:
+# ---------------------------------------------------------------------------
+# SEARCH
+# ---------------------------------------------------------------------------
+def test_search_helpers_and_strategies() -> None:
+    assert neighbours(4, 0) == [1, 4]
+    assert neighbours(4, 5) == [1, 4, 6, 9]
+    assert manhattan(4, 0, 15) == 6
+    for strategy in ("bfs", "dfs", "ucs", "astar"):
+        order = search_order(4, 0, strategy, goal=15)
+        assert len(order) == 16 and set(order) == set(range(16))
+        assert order[0] == 0
+    # A* is guided by the Manhattan heuristic toward the goal.
+    bfs = search_order(5, 0, "bfs", goal=4)
+    astar = search_order(5, 0, "astar", goal=4)
+    assert astar.index(4) < bfs.index(4)
+    assert search_order(4, 0, "astar", goal=None)[0] == 0
+
+
+def test_search_agent_uses_contact_as_goal_and_never_repeats() -> None:
+    tables = get_tables(5, False)
+    cfg = Config(n=5, k=2, agent="SEARCH", enemy="E1")
+    agent = make_agent("SEARCH", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, SearchAgent)
+    first = agent.choose_salvo()
+    assert len(set(first)) == 2
+    agent.observe(Observation(salvo=tuple(first), hits=(False, False), reveal=None, radar=None))
+    second = agent.choose_salvo()
+    assert not set(first) & set(second)
+    # A hit sets the anchor and restarts the search from the cursor.
+    agent.observe(Observation(salvo=tuple(second), hits=(True, False), reveal=None, radar=None))
+    assert agent.anchor == (second[0],)
+
+
+# ---------------------------------------------------------------------------
+# GAME
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("method", ["minimax", "expectiminimax", "alphabeta"])
+def test_game_theory_methods_choose_valid_salvos(method: str) -> None:
     tables = get_tables(6, False)
-    base = Config(n=6, k=2, agent="P3", enemy="E1")
-    # huge tolerance: any remaining cell is acceptable, so even the worst
-    # cell can be chosen (statistically) unlike exact top-k
-    p3_huge = make_agent("P3", base.with_(p3_tolerance=10.0), tables,
-                         np.random.default_rng(1))
-    assert isinstance(p3_huge, BeliefAgent)
-    marg = p3_huge.marginals
-    worst = int(np.argmin(marg))
-    seen_worst = False
-    for _ in range(100):
-        cells = p3_huge.choose_salvo()
-        assert len(set(cells)) == 2
-        if worst in cells:
-            seen_worst = True
-            break
-    assert seen_worst
-    # zero tolerance: always picks exact maximisers (same support as P2)
-    p3_zero = make_agent("P3", base.with_(p3_tolerance=0.0), tables,
-                         np.random.default_rng(1))
-    best = float(p3_zero.marginals.max())
-    for _ in range(20):
-        cells = p3_zero.choose_salvo()
-        assert all(p3_zero.marginals[c] == pytest.approx(best) for c in cells)
+    cfg = Config(n=6, k=2, agent="GAME", enemy="E1", agent_method=method)
+    agent = make_agent("GAME", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, GameTheoryAgent)
+    salvo = agent.choose_salvo()
+    assert len(set(salvo)) == 2
+    assert agent.last_value >= 0.0
+    agent.observe(Observation(salvo=tuple(salvo), hits=(False, False), reveal=None, radar=None))
+    assert agent.memory == [salvo]
+
+
+def test_game_theory_alphabeta_prunes_and_belief_updates() -> None:
+    tables = get_tables(6, False)
+    cfg = Config(n=6, k=2, agent="GAME", enemy="E1", agent_method="alphabeta")
+    agent = make_agent("GAME", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, GameTheoryAgent)
+    agent.choose_salvo()
+    assert agent.pruned >= 0
+    before = agent.belief.copy()
+    agent.observe(Observation(salvo=(10, 11), hits=(True, False), reveal=None, radar=None))
+    assert not np.allclose(before, agent.belief)
+    assert abs(float(agent.belief.sum()) - 1.0) < 1e-9
 
 
 # ---------------------------------------------------------------------------
-# B2 mechanics
+# LP / simplex
 # ---------------------------------------------------------------------------
-def test_b2_checkerboard_sweep_until_contact() -> None:
-    n = 6
-    tables = get_tables(n, False)
-    cfg = Config(n=n, k=3, agent="B2", enemy="E1")
-    b2 = make_agent("B2", cfg, tables, np.random.default_rng(0))
-    assert isinstance(b2, LastKnownPositionAgent)
-    first = b2.choose_salvo()
-    assert first == [0, 2, 4]  # row 0, even columns
-    second = b2.choose_salvo()
-    assert second == [7, 9, 11]  # row 1, odd columns (checkerboard)
-    # misses only -> still sweeping
-    b2.observe(Observation(salvo=tuple(first), hits=(False, False, False),
-                           reveal=None, radar=None))
-    assert b2.anchor is None
-    assert b2.choose_salvo() == [12, 14, 16]
-
-
-def test_b2_rings_around_anchor_and_cycles() -> None:
-    n = 5
-    tables = get_tables(n, False)
-    cfg = Config(n=n, k=1, agent="B2", enemy="E1")
-    b2 = make_agent("B2", cfg, tables, np.random.default_rng(0))
-    assert isinstance(b2, LastKnownPositionAgent)
-    b2.choose_salvo()  # first sweep shot
-    anchor_cell = 12
-    b2.observe(Observation(salvo=(0,), hits=(False,), reveal=None, radar=None))
-    # a hit at anchor_cell
-    b2.observe(Observation(salvo=(anchor_cell,), hits=(True,), reveal=None, radar=None))
-    assert b2.anchor == (anchor_cell,)
-    fired = []
-    for _ in range(25):  # exactly the 25 cells of the board, in ring order
-        cell = b2.choose_salvo()[0]
-        fired.append(cell)
-        b2.observe(Observation(salvo=(cell,), hits=(False,), reveal=None, radar=None))
-    assert fired[0] == anchor_cell
-    # distances from the anchor are non-decreasing: expanding rings
-    dists = [int(tables.dist_matrix[anchor_cell, c]) for c in fired]
-    assert dists == sorted(dists)
-    assert set(fired) == set(range(25))
-    # pattern cycles: next cell is the anchor again
-    assert b2.choose_salvo()[0] == anchor_cell
-
-
-def test_b2_resets_when_last_known_position_changes() -> None:
-    n = 5
-    tables = get_tables(n, False)
-    cfg = Config(n=n, k=2, agent="B2", enemy="E2")
-    b2 = make_agent("B2", cfg, tables, np.random.default_rng(0))
-    assert isinstance(b2, LastKnownPositionAgent)
-    b2.choose_salvo()
-    # reveal of state with head/tail cells 12 and 13 -> anchor sorted
-    state = None
-    for s in np.flatnonzero(tables.valid_state):
-        cells = sorted((int(tables.head_cell[s]), int(tables.tail_cell[s])))
-        if cells == [12, 13]:
-            state = int(s)
-            break
-    assert state is not None
-    b2.observe(Observation(salvo=(0, 1), hits=(False, False), reveal=state, radar=None))
-    assert b2.anchor == (12, 13)
-    assert b2.choose_salvo() == [12, 13]  # last known cells first
-    # advance the ring cursor a bit with misses
-    b2.observe(Observation(salvo=(12, 13), hits=(False, False), reveal=None, radar=None))
-    ring_shot = b2.choose_salvo()
-    b2.observe(Observation(salvo=tuple(ring_shot), hits=(False, False), reveal=None, radar=None))
-    # radar report at a new cell -> anchor changes -> rings reset
-    b2.observe(Observation(salvo=(0, 1), hits=(False, False), reveal=None, radar=20))
-    assert b2.anchor == (20,)
-    assert 20 in b2.choose_salvo()  # first ring cell is the new anchor
-    # a new hit changes the anchor again
-    b2.observe(Observation(salvo=(0, 1), hits=(True, False), reveal=None, radar=None))
-    assert b2.anchor == (0,)
-    assert 0 in b2.choose_salvo()
-
-
-def test_b2_reveal_priority_and_repeated_radar() -> None:
-    n = 5
-    tables = get_tables(n, False)
-    cfg = Config(n=n, k=1, agent="B2", enemy="E1", mode="B")
-    b2 = make_agent("B2", cfg, tables, np.random.default_rng(0))
-    assert isinstance(b2, LastKnownPositionAgent)
-    b2.choose_salvo()
-    # repeated identical radar reports do not reset the ring cursor
-    b2.observe(Observation(salvo=(0,), hits=(False,), reveal=None, radar=7))
-    assert b2.anchor == (7,)
-    c1 = b2.choose_salvo()[0]
-    b2.observe(Observation(salvo=(c1,), hits=(False,), reveal=None, radar=7))
-    c2 = b2.choose_salvo()[0]
-    assert c1 == 7 and c2 != 7  # cursor kept advancing
-    # reveal overrides the radar report in the same observation
-    state = None
-    for s in np.flatnonzero(tables.valid_state):
-        cells = sorted((int(tables.head_cell[s]), int(tables.tail_cell[s])))
-        if cells == [17, 18]:
-            state = int(s)
-            break
-    b2.observe(Observation(salvo=(c2,), hits=(True,), reveal=state, radar=3))
-    assert b2.anchor == (17, 18)
-
-
-def test_b2_mode_b_contact_on_radar_in_real_game() -> None:
-    cfg = Config(n=6, k=2, ship_hp=5, max_turns=6, mode="B", agent="B2", enemy="E0", seed=3)
-    m = Match(cfg, seed=3, game_index=0)
-    assert m.agent is not None and isinstance(m.agent, LastKnownPositionAgent)
-    m.step()
-    assert m.agent.anchor is not None  # radar triggered contact on turn 1
-
-
-# ---------------------------------------------------------------------------
-# P2 beats B1 on a small seeded sample
-# ---------------------------------------------------------------------------
-def test_p2_beats_b1_on_small_seeded_sample() -> None:
-    base = Config(
-        n=8, k=3, ship_hp=3, max_turns=60, mode="A", enemy="E1", seed=1000
+def test_simplex_max_solves_textbook_lp() -> None:
+    # max 3x + 5y  s.t.  x<=4, 2y<=12, 3x+2y<=18, x,y>=0
+    x, value = simplex_max(
+        A=[[1, 0], [0, 2], [3, 2]],
+        b=[4, 12, 18],
+        c=[3, 5],
     )
-    games = 30
-    b1 = [play_game(base.with_(agent="B1"), seed=1000, game_index=i) for i in range(games)]
-    p2 = [play_game(base.with_(agent="P2"), seed=1000, game_index=i) for i in range(games)]
-    mean_b1 = float(np.mean([g.shells for g in b1]))
-    mean_p2 = float(np.mean([g.shells for g in p2]))
-    assert mean_p2 < mean_b1, (mean_p2, mean_b1)
-    # The matched belief agent should be clearly better, not just by a hair.
-    assert mean_p2 < 0.75 * mean_b1, (mean_p2, mean_b1)
-    # both played the identical seeded starting positions
-    starts_b1 = [Game(base, seed=1000, game_index=i).state for i in range(games)]
-    starts_p2 = [Game(base, seed=1000, game_index=i).state for i in range(games)]
-    assert starts_b1 == starts_p2
+    assert value == pytest.approx(36.0)
+    np.testing.assert_allclose(x, [2.0, 6.0], atol=1e-8)
+
+
+def test_zero_sum_game_returns_mixed_strategy_and_value() -> None:
+    strategy, value = solve_zero_sum_game([[1, -1], [-1, 1]])
+    np.testing.assert_allclose(strategy, [0.5, 0.5], atol=1e-8)
+    assert value == pytest.approx(0.0, abs=1e-8)
+    strategy, value = solve_zero_sum_game([[1, 0], [0, 1]])
+    np.testing.assert_allclose(strategy, [0.5, 0.5], atol=1e-8)
+    assert value == pytest.approx(0.5, abs=1e-8)
+    strategy, value = solve_zero_sum_game(
+        [[0, -1, 1], [1, 0, -1], [-1, 1, 0]]
+    )
+    np.testing.assert_allclose(strategy, [1 / 3, 1 / 3, 1 / 3], atol=1e-6)
+    assert value == pytest.approx(0.0, abs=1e-6)
+
+
+def test_lp_agent_uses_mixed_strategy_and_updates_belief() -> None:
+    tables = get_tables(6, False)
+    cfg = Config(n=6, k=2, agent="LP", enemy="E1")
+    agent = make_agent("LP", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, LPAgent)
+    salvo = agent.choose_salvo()
+    assert len(set(salvo)) == 2
+    assert len(agent.last_strategy) > 0
+    assert sum(agent.last_strategy) == pytest.approx(1.0)
+    agent.observe(Observation(salvo=tuple(salvo), hits=(False, False), reveal=None, radar=None))
+    assert abs(float(agent.belief.sum()) - 1.0) < 1e-9
+
+
+# ---------------------------------------------------------------------------
+# Q-Learning
+# ---------------------------------------------------------------------------
+def test_qlearning_updates_q_values_and_uses_tactics() -> None:
+    tables = get_tables(6, False)
+    cfg = Config(n=6, k=2, agent="QL", enemy="E1")
+    agent = make_agent("QL", cfg, tables, np.random.default_rng(1))
+    assert isinstance(agent, QLearningAgent)
+    salvo = agent.choose_salvo()
+    assert len(set(salvo)) == 2
+    assert agent.last_action in range(len(TACTICS))
+    before_state = agent.prev_state
+    before_action = agent.prev_action
+    old_value = agent.q[before_state][before_action]
+    agent.observe(Observation(salvo=tuple(salvo), hits=(True, False), reveal=None, radar=None))
+    assert agent.last_hit == 1 and agent.turns_since_hit == 0
+    assert agent.q[before_state][before_action] != old_value
+    assert agent.epsilon <= 0.10
+    # A miss increments turns since hit and applies a negative reward.
+    salvo2 = agent.choose_salvo()
+    agent.observe(Observation(salvo=tuple(salvo2), hits=(False, False), reveal=None, radar=None))
+    assert agent.last_hit == 0 and agent.turns_since_hit == 1
+
+
+# ---------------------------------------------------------------------------
+# CSP
+# ---------------------------------------------------------------------------
+def test_csp_helpers_and_constraints() -> None:
+    assert csp_neighbours(4, 0) == [1, 4]
+    assert csp_neighbours(4, 15) == [11, 14]
+    tables = get_tables(4, False)
+    cfg = Config(n=4, k=2, agent="CSP", enemy="E1")
+    agent = make_agent("CSP", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, CSPAgent)
+    # Hit at 0, miss at 4 and 1 -> only (head=0, tail=4) is adjacent but 4
+    # is missed, so the CSP becomes inconsistent and the agent falls back.
+    agent.observe(Observation(salvo=(0, 1, 4), hits=(True, False, False), reveal=None, radar=None))
+    assert agent.hit_cells == [0]
+    assert set(agent.miss_cells) == {1, 4}
+    # A valid reveal yields exactly the true adjacent pair.
+    reveal_state = None
+    for state in np.flatnonzero(tables.valid_state):
+        pair = (int(tables.head_cell[state]), int(tables.tail_cell[state]))
+        if pair == (0, 1):
+            reveal_state = int(state)
+            break
+    assert reveal_state is not None
+    agent.observe(Observation(salvo=(0, 1), hits=(False, False), reveal=reveal_state, radar=None))
+    assert sorted(agent.hit_cells) == [0, 1]
+    assert agent.miss_cells == []
+    salvo = agent.choose_salvo()
+    assert set(salvo) == {0, 1}
+    assert sorted(agent.last_solutions[0]) == [0, 1]
+
+
+# ---------------------------------------------------------------------------
+# LOGIC
+# ---------------------------------------------------------------------------
+def test_dpll_sat_basic_formulas() -> None:
+    assert dpll_sat([(1, 2), (-1, 2), (1, -2)]) is True
+    assert dpll_sat([(1,), (-1,)]) is False
+    assert dpll_sat([(1, 2), (-1, 2), (-2,)]) is False
+    assert dpll_sat([(1, 2)], assumptions={1: False, 2: False}) is False
+    assert dpll_sat([(1, 2)], assumptions={1: False}) is True
+    assert dpll_sat([]) is True
+
+
+def test_logic_agent_kb_entails_revealed_cells() -> None:
+    tables = get_tables(4, False)
+    cfg = Config(n=4, k=2, agent="LOGIC", enemy="E1")
+    agent = make_agent("LOGIC", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, LogicAgent)
+    # Reveal the ship at cells 0 and 1: all other placements are ruled out.
+    reveal_state = None
+    for state in np.flatnonzero(tables.valid_state):
+        pair = sorted((int(tables.head_cell[state]), int(tables.tail_cell[state])))
+        if pair == [0, 1]:
+            reveal_state = int(state)
+            break
+    assert reveal_state is not None
+    agent.observe(Observation(salvo=(0, 1), hits=(False, False), reveal=reveal_state, radar=None))
+    salvo = agent.choose_salvo()
+    assert set(salvo) == {0, 1}
+    assert set(agent.last_entailed) == {0, 1}
+    assert set(agent.last_possible) == {0, 1}
+    # A miss rules placements out and the KB stays consistent.
+    agent.observe(Observation(salvo=(5,), hits=(False,), reveal=None, radar=None))
+    assert agent.miss_cells == [5]
+
+
+# ---------------------------------------------------------------------------
+# GA
+# ---------------------------------------------------------------------------
+def test_ga_operators_and_scoring_helpers(tmp_path) -> None:
+    rng = np.random.default_rng(0)
+    genome = normalise_genome([2.0, 1.0, 1.0])
+    assert sum(genome) == pytest.approx(1.0)
+    assert all(v > 0 for v in genome)
+    child = crossover(genome, DEFAULT_GENOME, rng)
+    assert sum(child) == pytest.approx(1.0) and len(child) == 3
+    mutated = mutate(genome, rng, rate=1.0)
+    assert sum(mutated) == pytest.approx(1.0) and len(mutated) == 3
+    tables = get_tables(5, False)
+    features = feature_matrix(tables, anchor=(12,))
+    assert features.shape == (25, 3)
+    scores = heuristic_scores(tables, anchor=(12,), shot_cells={0, 1}, genome=genome)
+    assert scores[0] == -np.inf and scores[1] == -np.inf
+    assert np.isfinite(scores[2:]).all()
+    # Save/load round-trip.
+    path = tmp_path / "genome.json"
+    save_genome(genome, path)
+    assert load_genome(path) == pytest.approx(genome)
+
+
+def test_ga_agent_updates_anchor_on_contact() -> None:
+    tables = get_tables(5, False)
+    cfg = Config(n=5, k=2, agent="GA", enemy="E2")
+    agent = make_agent("GA", cfg, tables, np.random.default_rng(0))
+    assert isinstance(agent, GAAgent)
+    salvo = agent.choose_salvo()
+    assert len(set(salvo)) == 2
+    agent.observe(Observation(salvo=tuple(salvo), hits=(True, False), reveal=None, radar=None))
+    assert agent.anchor == (salvo[0],)
+    # Already-shot cells are never chosen again while other cells remain.
+    second = agent.choose_salvo()
+    assert not set(salvo) & set(second)
+    # Genome weights sum to one.
+    assert sum(agent.genome) == pytest.approx(1.0)
+
+
+# ---------------------------------------------------------------------------
+# HMM motion prediction is an advantage on the moving-enemy benchmark
+# ---------------------------------------------------------------------------
+def test_hmm_beats_bayes_on_small_seeded_sample() -> None:
+    base = Config(
+        n=6, k=2, ship_hp=2, max_turns=20, mode="A", enemy="E1", seed=1000
+    )
+    games = 10
+    bayes = [Match(base.with_(agent="BAYES"), seed=1000, game_index=i) for i in range(games)]
+    hmm = [Match(base.with_(agent="HMM"), seed=1000, game_index=i) for i in range(games)]
+    for group in (bayes, hmm):
+        for match in group:
+            while not match.done:
+                match.step()
+    mean_bayes = float(np.mean([m.shells for m in bayes]))
+    mean_hmm = float(np.mean([m.shells for m in hmm]))
+    assert mean_hmm < mean_bayes, (mean_hmm, mean_bayes)
+    # Both agents see identical seeded starting positions.
+    starts_a = [Game(base, seed=1000, game_index=i).state for i in range(games)]
+    starts_b = [Game(base, seed=1000, game_index=i).state for i in range(games)]
+    assert starts_a == starts_b

@@ -24,12 +24,15 @@ from .config import AGENTS, ENEMIES  # noqa: E402
 
 #: Consistent colours for agents / enemies across all figures.
 AGENT_COLORS: dict[str, str] = {
-    "B1": "#8c8c8c",
-    "B2": "#4c72b0",
-    "P0": "#dd8452",
-    "P1": "#55a868",
-    "P2": "#c44e52",
-    "P3": "#8172b3",
+    "SEARCH": "#4c72b0",
+    "GAME": "#dd8452",
+    "LP": "#8172b3",
+    "BAYES": "#55a868",
+    "HMM": "#c44e52",
+    "QL": "#937860",
+    "CSP": "#da8bc3",
+    "LOGIC": "#64b5cd",
+    "GA": "#8c8c8c",
 }
 ENEMY_COLORS: dict[str, str] = {"E0": "#55a868", "E1": "#4c72b0", "E2": "#c44e52"}
 
@@ -94,7 +97,7 @@ def plot_shells_by_agent_enemy(
         ax.set_ylabel("Mean shells per game (failures = max_turns * k)")
         ax.set_title(f"Mode {mode}: mean shells by agent and enemy")
         ax.grid(axis="y", alpha=0.3)
-        ax.legend(ncol=3, fontsize=8)
+        ax.legend(ncol=5, fontsize=7)
     fig.suptitle("Experiment 1 - cost to sink the evading ship (lower is better)")
     path = out_dir / "shells_by_agent_enemy.png"
     _save(fig, path)
@@ -107,7 +110,7 @@ def plot_shells_by_agent_enemy(
 def plot_mismatch_matrix(
     out_dir: Path, rows: Sequence[dict[str, Any]] | None = None
 ) -> Path | None:
-    """Heatmaps of P2 mean shells for assumed x real enemy (both modes)."""
+    """Heatmaps of HMM mean shells for assumed x real enemy (both modes)."""
     if rows is None:
         rows = _read_csv(out_dir / "exp1_mismatch.csv")
     if not rows:
@@ -131,7 +134,7 @@ def plot_mismatch_matrix(
         ax.set_xticklabels([f"real {e}" for e in ENEMIES])
         ax.set_yticks(range(len(ENEMIES)))
         ax.set_yticklabels([f"assumes {e}" for e in ENEMIES])
-        ax.set_title(f"P2 mismatch matrix, Mode {mode}")
+        ax.set_title(f"HMM mismatch matrix, Mode {mode}")
         for i in range(len(ENEMIES)):
             for j in range(len(ENEMIES)):
                 if not np.isnan(grid[i, j]):
@@ -200,7 +203,7 @@ def plot_sweep_curves(
             if r["sweep_value"] not in point_order:
                 point_order.append(r["sweep_value"])
         x_pos = np.arange(len(point_order))
-        agents = [a for a in ("B1", "B2", "P0", "P1", "P2", "P3") if any(r["agent"] == a for r in sweep_rows)]
+        agents = [a for a in AGENTS if any(r["agent"] == a for r in sweep_rows)]
         for agent in agents:
             means: list[float] = []
             for value in point_order:
@@ -276,7 +279,7 @@ def plot_decision_time(
         ax.set_ylabel(ylabel)
         ax.grid(axis="y", alpha=0.3)
         ax.legend(fontsize=8, ncol=3)
-    fig.suptitle("Belief tracking is cheap on a 10x10 board (Python, single core)")
+    fig.suptitle("Agent decision time on a 10x10 board (Python, single core)")
     path = out_dir / "decision_time.png"
     _save(fig, path)
     return path
@@ -293,7 +296,7 @@ def plot_belief_entropy(
         rows = _read_csv(out_dir / "belief_entropy.csv")
     if not rows:
         return None
-    belief_agents = [a for a in ("P0", "P1", "P2", "P3") if any(r["agent"] == a for r in rows)]
+    belief_agents = [a for a in ("BAYES", "HMM") if any(r["agent"] == a for r in rows)]
     if not belief_agents:
         return None
     modes = sorted({r["mode"] for r in rows})
@@ -342,7 +345,7 @@ def plot_belief_entropy(
 def plot_spatial_cost(
     out_dir: Path, rows: Sequence[dict[str, Any]] | None = None
 ) -> Path | None:
-    """Transition-table memory and P2 decision time as the board grows."""
+    """Transition-table memory and HMM decision time as the board grows."""
     if rows is None:
         rows = _read_csv(out_dir / "spatial_cost.csv")
     if not rows:
@@ -356,8 +359,8 @@ def plot_spatial_cost(
     ax1.set_ylabel("Table memory (KiB)", color="#4c72b0")
     ax1.grid(alpha=0.3)
     ax2 = ax1.twinx()
-    ax2.plot(ns, ms_turn, marker="s", color="#c44e52", label="P2 time per turn (ms)")
-    ax2.set_ylabel("P2 decision time / turn (ms)", color="#c44e52")
+    ax2.plot(ns, ms_turn, marker="s", color="#c44e52", label="HMM time per turn (ms)")
+    ax2.set_ylabel("HMM decision time / turn (ms)", color="#c44e52")
     lines = ax1.get_lines() + ax2.get_lines()
     ax1.legend(lines, [line.get_label() for line in lines], loc="upper left")
     ax1.set_title("Spatial cost growth: O(n^2) states and O(n^4) state pairs")
@@ -413,12 +416,12 @@ def plot_entropy_miss_streaks(
         rows = _read_csv(out_dir / "entropy_miss_streaks.csv")
     if not rows:
         return None
-    agents = [a for a in ("P0", "P1", "P2", "P3") if any(r.get("agent") == a for r in rows)]
+    agents = [a for a in ("BAYES", "HMM") if any(r.get("agent") == a for r in rows)]
     if not agents:
-        agents = [str(rows[0].get("agent", "P2"))]
+        agents = [str(rows[0].get("agent", "HMM"))]
     fig, ax = plt.subplots(figsize=(8.2, 4.4))
     for agent in agents:
-        subset = [r for r in rows if r.get("agent", "P2") == agent]
+        subset = [r for r in rows if r.get("agent", "HMM") == agent]
         streaks = [_num(r["miss_streak"]) for r in subset]
         entropy = [_num(r["mean_entropy"]) for r in subset]
         ax.plot(
@@ -428,7 +431,7 @@ def plot_entropy_miss_streaks(
             color=AGENT_COLORS.get(agent),
             label=f"{agent} mean belief entropy",
         )
-    first = [r for r in rows if r.get("agent", "P2") == agents[0]]
+    first = [r for r in rows if r.get("agent", "HMM") == agents[0]]
     ax.plot(
         [_num(r["miss_streak"]) for r in first],
         [_num(r["uniform_entropy"]) for r in first],
@@ -439,36 +442,11 @@ def plot_entropy_miss_streaks(
     ax.set_xlabel("Consecutive miss turns")
     ax.set_ylabel("Entropy (bits)")
     ax.set_title(
-        "Mode A after repeated misses: P1 drifts to uniform; P2/P3 plateau (~80%)"
+        "Mode A after repeated misses: Bayes update vs HMM forward prediction"
     )
     ax.grid(alpha=0.3)
     ax.legend()
     path = out_dir / "entropy_miss_streaks.png"
-    _save(fig, path)
-    return path
-
-
-def plot_p3_tolerance(
-    out_dir: Path, rows: Sequence[dict[str, Any]] | None = None
-) -> Path | None:
-    """P3 accuracy as a function of the nearly-equal tolerance (vs E2, Mode A)."""
-    if rows is None:
-        rows = _read_csv(out_dir / "p3_tolerance_sweep.csv")
-    if not rows:
-        return None
-    agents = [a for a in ("P2", "P3") if any(r["agent"] == a for r in rows)]
-    fig, ax = plt.subplots(figsize=(8.0, 4.4))
-    for agent in agents:
-        sel = [r for r in rows if r["agent"] == agent]
-        xs = [_num(r["p3_tolerance"]) for r in sel]
-        ys = [_num(r["mean_shells"]) for r in sel]
-        ax.plot(xs, ys, marker="o", label=agent, color=AGENT_COLORS.get(agent))
-    ax.set_xlabel("P3 tolerance on cell marginal probability")
-    ax.set_ylabel("Mean shells vs E2 (Mode A)")
-    ax.set_title("Failure analysis: P3's tolerance trades precision for exploration")
-    ax.grid(alpha=0.3)
-    ax.legend()
-    path = out_dir / "p3_tolerance.png"
     _save(fig, path)
     return path
 
@@ -486,7 +464,6 @@ def make_all_plots(out_dir: str | Path) -> list[Path]:
         plot_spatial_cost,
         plot_reveal_help,
         plot_entropy_miss_streaks,
-        plot_p3_tolerance,
     ]
     written: list[Path] = []
     for maker in makers:

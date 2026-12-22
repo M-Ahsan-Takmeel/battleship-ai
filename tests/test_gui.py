@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,18 @@ from battleship.config import Config
 # ---------------------------------------------------------------------------
 # Pure helpers (always run, no display needed)
 # ---------------------------------------------------------------------------
+def test_ship_motion_eases_and_takes_short_turn_across_north() -> None:
+    west = gui.ship_pose(4 * 23 + 3, 10)
+    north = gui.ship_pose(4 * 3, 10)
+    assert west == (3.5, 2.5, 270)
+    assert gui.interpolate_ship(west, north, 0) == west
+    assert gui.interpolate_ship(west, north, 0.5) == (3.5, 1.5, 315)
+    assert gui.interpolate_ship(north, west, 0.5) == (3.5, 1.5, 315)
+    assert gui.interpolate_ship(west, north, 1) == north
+    assert gui.interpolate_ship(west, north, 0.25)[1] > 2.0
+    assert gui.interpolate_ship(west, north, 0.75)[1] < 1.0
+
+
 def test_blend_hex_boundaries_and_midpoint() -> None:
     assert gui.blend_hex("#000000", "#ffffff", 0.0) == "#000000"
     assert gui.blend_hex("#000000", "#ffffff", 1.0) == "#ffffff"
@@ -124,6 +137,73 @@ def _make_app(initial: Config):
     root.withdraw()
     app = gui.BattleshipApp(root, initial_config=initial)
     return root, app
+
+
+def test_ship_frames_move_only_overlay_and_cancel_on_changes(monkeypatch) -> None:
+    root, app = _make_app(Config(n=16, agent="HMM", enemy="E2", seed=12334))
+    try:
+        app.show_ship_var.set(True)
+        app._draw_board()
+        canvas = app.board_canvas
+        start = canvas.coords("ship")
+        # Drive the animation clock explicitly, without sleeping in the test.
+        frames = {}
+
+        def schedule(delay, callback):
+            frames["pending"] = callback
+            return "pending"
+
+        monkeypatch.setattr(root, "after", schedule)
+        monkeypatch.setattr(root, "after_cancel", frames.pop)
+        now = 0.0
+        monkeypatch.setattr(gui, "time", SimpleNamespace(perf_counter=lambda: now))
+        app._step_once()
+        assert canvas.coords("ship") == start
+        items = canvas.find_all()
+        now = 0.18
+        frames.pop("pending")()
+        middle = canvas.coords("ship")
+        assert middle != start
+        now = 0.37
+        frames.pop("pending")()
+        end = canvas.coords("ship")
+        assert end != middle and end != start
+        assert canvas.find_all() == items
+        assert not frames
+        app._draw_board()
+        assert canvas.coords("ship") == end
+
+        app._step_once()
+        app._undo_last()
+        assert not frames and canvas.coords("ship") == end
+        app._step_once()
+        app._reset_game()
+        assert not frames and canvas.coords("ship") == start
+        app._step_once()
+        app.show_ship_var.set(False)
+        app._draw_board()
+        assert not frames and not canvas.find_withtag("ship")
+    finally:
+        app._on_close()
+
+
+def test_shot_history_toggle_preserves_turns() -> None:
+    root, app = _make_app(Config(n=10, agent="SEARCH", seed=12334))
+    try:
+        app._step_once()
+        app._step_once()
+        canvas = app.board_canvas
+        latest = len(canvas.find_all())
+        assert not app.show_history_var.get()
+        app.show_history_var.set(True)
+        app._draw_board()
+        assert len(canvas.find_all()) == latest + app.match.config.k
+        app.show_history_var.set(False)
+        app._draw_board()
+        assert len(canvas.find_all()) == latest
+        assert len(app.match.history) == 2
+    finally:
+        app._on_close()
 
 
 def test_gui_app_agent_step_play_pause_and_heatmap_toggle() -> None:

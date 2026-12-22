@@ -15,7 +15,7 @@ Features
   legend and entropy area chart, Agent-performance bars loaded from
   ``results/exp1_main.csv``, a Salvo-outcomes donut and a Recent-turns log.
 * Board canvas: current shots (red hit cells, grey miss dots, older salvos
-  faded), reveal highlights, human selection outlines and an optional
+  optionally faded into view), reveal highlights, human selection outlines and an optional
   hidden-ship overlay drawn from the supplied ship photo, rotated to its
   heading and spanning the two ship cells (grid fallback if Pillow/image
   loading is unavailable).
@@ -40,6 +40,8 @@ import copy
 import csv
 import math
 import sys
+import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -127,7 +129,29 @@ ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 
 ACTION_NAMES = ("forward", "left", "right", "backward")
-HEADING_NAMES = ("N", "E", "S", "W")
+# Tk on Windows can round a 16 ms wait up to two system timer ticks.
+SHIP_FRAME_MS = 10 if sys.platform == "win32" else 16
+ShipPose = tuple[float, float, float]  # bow cell centre (x, y), clockwise degrees
+
+
+def ship_pose(state: int, n: int) -> ShipPose:
+    head, heading = divmod(int(state), 4)
+    row, col = divmod(head, n)
+    return col + 0.5, row + 0.5, heading * 90.0
+
+
+def interpolate_ship(start: ShipPose, end: ShipPose, progress: float) -> ShipPose:
+    """Ease the bow along its path while the stern swings through the shorter arc."""
+    if progress <= 0:
+        return start
+    if progress >= 1:
+        return end
+    t = progress * progress * (3 - 2 * progress)
+    x, y, angle = start
+    dx, dy = end[0] - x, end[1] - y
+    turn = (end[2] - angle + 180) % 360 - 180
+    return x + dx * t, y + dy * t, (angle + turn * t) % 360
+
 
 AGENT_DESCRIPTIONS: dict[str, str] = {
     "SEARCH": "BFS / DFS / UCS / A*",
@@ -266,6 +290,16 @@ def load_ship_photo(master: Any, height: int = 64, variant: str = "light") -> An
             return None
 
 
+@lru_cache(maxsize=4)
+def _resized_ship(path: Path, length: int) -> Any:
+    """Cache the unrotated pixels so animation frames never reload the PNG."""
+    from PIL import Image
+
+    with Image.open(path) as source:
+        width = max(1, round(source.width * length / source.height))
+        return source.convert("RGBA").resize((width, length), Image.LANCZOS)
+
+
 def load_rotated_ship_photo(
     master: Any,
     length: int,
@@ -280,16 +314,12 @@ def load_rotated_ship_photo(
     """
     filename = "ship_light.png" if variant == "light" else "ship_transparent.png"
     path = ASSETS_DIR / filename
-    if not path.exists() or not TK_AVAILABLE:
+    if not TK_AVAILABLE:
         return None
     try:
         from PIL import Image, ImageTk
 
-        image = Image.open(path).convert("RGBA")
-        target_length = max(1, int(round(length)))
-        ratio = float(target_length) / max(image.height, 1)
-        width = max(1, int(round(image.width * ratio)))
-        resized = image.resize((width, target_length), Image.LANCZOS)
+        resized = _resized_ship(path, max(1, round(length)))
         if abs(float(angle)) > 0.01:
             resized = resized.rotate(
                 float(angle), expand=True, resample=Image.BICUBIC
@@ -482,7 +512,10 @@ class BattleshipApp:
         self.root.configure(bg=APP_BG)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.ship_photos: list[Any] = []
-        self._board_ship_photos: list[Any] = []
+        self._ship_frame_id: str | None = None
+        self._moving_ship: ShipPose | None = None
+        self._ship_photo: Any | None = None
+        self._ship_photo_key: tuple[int, float] | None = None
         self._perf_canvas: Any | None = None
         self._entropy_canvas: Any | None = None
         self._ship_visual_photo: Any | None = None
@@ -544,6 +577,7 @@ class BattleshipApp:
         )
         self.backward_var = tk.BooleanVar(value=cfg.allow_backward)
         self.show_ship_var = tk.BooleanVar(value=False)
+        self.show_history_var = tk.BooleanVar(value=False)
         self.show_belief_var = tk.BooleanVar(value=True)
         self.speed_var = tk.DoubleVar(value=250.0)
         self.speed_label_var = tk.StringVar(value="250 ms / turn")
@@ -803,8 +837,23 @@ class BattleshipApp:
 
         self._build_sidebar(self.app_shell)
 
-        self.main_area = tk.Frame(self.app_shell, bg=SHELL_BG)
-        self.main_area.pack(side="left", fill="both", expand=True, padx=(12, 12), pady=4)
+        viewport = tk.Canvas(self.app_shell, bg=SHELL_BG, highlightthickness=0)
+        scroll = ttk.Scrollbar(self.app_shell, orient="vertical", command=viewport.yview)
+        scroll.pack(side="right", fill="y")
+        viewport.configure(yscrollcommand=scroll.set)
+        viewport.pack(side="left", fill="both", expand=True, padx=10, pady=4)
+        self.main_area = tk.Frame(viewport, bg=SHELL_BG)
+        dashboard = viewport.create_window(0, 0, anchor="nw", window=self.main_area)
+
+        def fit_dashboard(_event: Any) -> None:
+            width = viewport.winfo_width()
+            height = max(viewport.winfo_height(), self.main_area.winfo_reqheight())
+            viewport.itemconfigure(dashboard, width=width, height=height)
+            viewport.configure(scrollregion=(0, 0, width, height))
+
+        viewport.bind("<Configure>", fit_dashboard)
+        self.main_area.bind("<Configure>", fit_dashboard)
+        self.root.bind("<MouseWheel>", lambda e: viewport.yview_scroll(-int(e.delta / 120), "units"))
         self.main_area.grid_columnconfigure(0, weight=1)
         self.main_area.grid_rowconfigure(2, minsize=410)
         self.main_area.grid_rowconfigure(3, weight=1, minsize=180)
@@ -812,6 +861,7 @@ class BattleshipApp:
         self._build_topbar()
         self._build_kpis()
         self._build_main_row()
+        self._main_row.bind("<Configure>", fit_dashboard)
         self._build_bottom_row()
         self._build_agents_view()
 
@@ -1252,7 +1302,7 @@ class BattleshipApp:
         head, self.engagement_sub_lbl = self._card_heading(
             card,
             "Live engagement",
-            "Salvo history and reveal contacts on the board",
+            "Shots and reveal contacts on the board",
         )
         seg = tk.Frame(
             head, bg=CARD_HEAD_BG, highlightbackground=BORDER_SOFT, highlightthickness=1
@@ -1423,7 +1473,7 @@ class BattleshipApp:
         self.ship_caption_var = tk.StringVar(value="EVADING SHIP · HIDDEN")
         self.ship_visual_canvas = tk.Canvas(
             parent,
-            height=98,
+            height=64,
             bg=CARD_BG_ALT,
             highlightbackground=BORDER_SOFT,
             highlightthickness=1,
@@ -1506,7 +1556,7 @@ class BattleshipApp:
             size=8,
             color=MUTED_COLOR,
             bg=CARD_BG,
-            wraplength=310,
+            wraplength=310, height=2,
             justify="left",
             anchor="w",
         ).pack(fill="x", pady=(4, 0))
@@ -1597,7 +1647,7 @@ class BattleshipApp:
             size=7,
             color=MUTED_COLOR,
             bg=CARD_HEAD_BG,
-            wraplength=104,
+            wraplength=122, height=5,
             justify="left",
         ).pack(anchor="w", padx=4, pady=5)
 
@@ -1635,6 +1685,14 @@ class BattleshipApp:
             bg=CARD_BG,
         ).pack(anchor="w")
 
+        self._checkbutton(
+            checks,
+            "Show previous shots",
+            self.show_history_var,
+            command=self._draw_board,
+            bg=CARD_BG,
+        ).pack(anchor="w")
+
         entropy_box = tk.Frame(card, bg=CARD_BG)
         entropy_box.pack(fill="both", expand=True, padx=16, pady=(0, 8))
         mini_head = tk.Frame(entropy_box, bg=CARD_BG)
@@ -1656,7 +1714,7 @@ class BattleshipApp:
         ).pack(side="right")
         canvas = tk.Canvas(
             entropy_box,
-            height=76,
+            height=48,
             bg=CARD_BG,
             highlightthickness=0,
         )
@@ -1668,9 +1726,8 @@ class BattleshipApp:
         row = tk.Frame(self.main_area, bg=SHELL_BG)
         row.grid(row=3, column=0, sticky="nsew")
         self._bottom_row = row
-        row.grid_columnconfigure(0, weight=122)
-        row.grid_columnconfigure(1, weight=100)
-        row.grid_columnconfigure(2, weight=102)
+        for column, weight in enumerate((40, 28, 32)):
+            row.grid_columnconfigure(column, weight=weight, uniform="analytics")
         row.grid_rowconfigure(0, weight=1)
 
         performance = self._card(row)
@@ -1700,7 +1757,7 @@ class BattleshipApp:
             lbl.bind("<Button-1>", lambda _event, m=metric: self._set_perf_metric(m))
             self._perf_seg_labels[metric] = lbl
         self._perf_canvas = tk.Canvas(
-            performance, bg=CARD_BG, height=112, highlightthickness=0
+            performance, bg=CARD_BG, width=1, height=144, highlightthickness=0
         )
         self._perf_canvas.pack(
             fill="both", expand=True, padx=14, pady=(5, 5)
@@ -1755,6 +1812,20 @@ class BattleshipApp:
         self._card_heading(log, "Recent turns", "Observation stream")
         self.log_list = tk.Frame(log, bg=CARD_BG)
         self.log_list.pack(fill="both", expand=True, padx=14, pady=(5, 4))
+        # Reserve all four entries even when the match has just started.
+        self._log_rows = []
+        self.log_list.grid_columnconfigure(1, weight=1)
+        for i in range(4):
+            dot = self._label(self.log_list, size=8, width=2)
+            title = self._label(self.log_list, size=7, width=1, anchor="w", pady=0)
+            detail = self._label(self.log_list, size=7, width=1, anchor="w", pady=0, color=MUTED_DARK)
+            stamp = self._label(self.log_list, size=7, width=8, anchor="e", color=MUTED_DARK)
+            dot.grid(row=2*i, column=0)
+            title.grid(row=2*i, column=1, sticky="ew")
+            detail.grid(row=2*i+1, column=1, columnspan=2, sticky="ew")
+            stamp.grid(row=2*i, column=2)
+            self._log_rows.append((dot, title, detail, stamp))
+
 
     def _build_agents_view(self) -> None:
         view = tk.Frame(self.main_area, bg=SHELL_BG)
@@ -2476,8 +2547,7 @@ class BattleshipApp:
             self._fire_selected()
             return
         self._push_undo()
-        self.match.step()
-        self._refresh_all()
+        self._refresh_all(self.match.step())
 
     def _fire_selected(self) -> None:
         if self.match is None or self.match.done or not self.human:
@@ -2492,8 +2562,7 @@ class BattleshipApp:
         salvo = sorted(self.selected_cells)
         self._push_undo()
         self.selected_cells = []
-        self.match.step(salvo=salvo)
-        self._refresh_all()
+        self._refresh_all(self.match.step(salvo=salvo))
 
     # -- play / pause loop (non-blocking Tk after) ---------------------------
     def _cancel_after(self) -> None:
@@ -2520,15 +2589,17 @@ class BattleshipApp:
         self._update_button_states()
         self._schedule_next()
 
+    def _turn_delay_ms(self) -> int:
+        try:
+            return int(max(30.0, float(self.speed_var.get())))
+        except (TypeError, ValueError):
+            return 250
+
     def _schedule_next(self) -> None:
         self._cancel_after()
         if not self.playing or self.match is None or self.match.done:
             return
-        try:
-            delay = int(max(30.0, float(self.speed_var.get())))
-        except (TypeError, ValueError):
-            delay = 250
-        self._after_id = self.root.after(delay, self._play_tick)
+        self._after_id = self.root.after(self._turn_delay_ms(), self._play_tick)
 
     def _play_tick(self) -> None:
         self._after_id = None
@@ -2536,8 +2607,7 @@ class BattleshipApp:
             self._stop_playing()
             return
         self._push_undo()
-        self.match.step()
-        self._refresh_all()
+        self._refresh_all(self.match.step())
         if self.match.done:
             self._stop_playing()
         else:
@@ -2571,16 +2641,52 @@ class BattleshipApp:
         self._update_button_states()
 
     # -- refresh -------------------------------------------------------------
-    def _refresh_all(self) -> None:
+    def _refresh_all(self, outcome: TurnOutcome | None = None) -> None:
+        # A rapid second step starts where the previous frame left off.
+        previous = self._moving_ship
+        self._cancel_ship_motion()
+        if (
+            outcome is not None
+            and self.show_ship_var.get()
+            and outcome.state_before != outcome.state_after
+        ):
+            self._moving_ship = previous or ship_pose(outcome.state_before, self._board_n)
         self._draw_board()
         self._draw_heatmap()
         self._update_status()
         self._draw_entropy_chart()
-        self._draw_performance()
+        if outcome is None:
+            self._draw_performance()
         self._draw_outcomes()
         self._update_recent_log()
         self._update_sparklines()
         self._update_button_states()
+        if self._moving_ship is not None and outcome is not None:
+            end = ship_pose(outcome.state_after, self._board_n)
+            self._animate_ship(self._moving_ship, end)
+
+    def _cancel_ship_motion(self) -> None:
+        if self._ship_frame_id is not None:
+            self.root.after_cancel(self._ship_frame_id)
+            self._ship_frame_id = None
+        self._moving_ship = None
+
+    def _animate_ship(self, start: ShipPose, end: ShipPose) -> None:
+        # Leave time for the ship to settle before the next automatic salvo.
+        duration = min(360, self._turn_delay_ms() * 0.88) if self.playing else 360
+        started = time.perf_counter()
+
+        def frame() -> None:
+            self._ship_frame_id = None
+            elapsed = (time.perf_counter() - started) * 1000
+            pose = interpolate_ship(start, end, elapsed / duration)
+            self._moving_ship = pose if elapsed < duration else None
+            if elapsed < duration:
+                delay = min(SHIP_FRAME_MS, math.ceil(duration - elapsed))
+                self._ship_frame_id = self.root.after(delay, frame)
+            self._draw_ship_overlay(pose)
+
+        self._ship_frame_id = self.root.after(SHIP_FRAME_MS, frame)
 
     def _update_button_states(self) -> None:
         match = self.match
@@ -2628,7 +2734,6 @@ class BattleshipApp:
     def _draw_board(self) -> None:
         canvas = self.board_canvas
         canvas.delete("all")
-        self._board_ship_photos = []
         match = self.match
         if match is None:
             return
@@ -2667,7 +2772,7 @@ class BattleshipApp:
 
         # Shots from history; older salvos fade.  Hits fill the cell red with
         # a bright ring on the newest salvo; misses are centered grey dots.
-        history = match.history
+        history = match.history if self.show_history_var.get() else match.history[-1:]
         last_index = len(history) - 1
         for index, outcome in enumerate(history):
             age = last_index - index
@@ -2731,61 +2836,10 @@ class BattleshipApp:
                         width=3,
                     )
 
-        # Optional hidden-ship overlay: the supplied ship photo rotated to
-        # its heading and spanning the two ship cells.  If the photo cannot be
-        # loaded (or Pillow is unavailable), fall back to a grid marker.
-        if bool(self.show_ship_var.get()):
-            head, tail = match.game.render_cells()
-            h_row, h_col = divmod(head, n)
-            t_row, t_col = divmod(tail, n)
-            hx = margin + (h_col + 0.5) * cell
-            hy = margin + (h_row + 0.5) * cell
-            tx = margin + (t_col + 0.5) * cell
-            ty = margin + (t_row + 0.5) * cell
-            heading = HEADING_NAMES[int(match.game.heading) % 4]
-            angles = {"N": 0.0, "E": -90.0, "S": 180.0, "W": 90.0}
-            length = max(24, int(round(2.0 * cell * 0.98)))
-            photo = load_rotated_ship_photo(
-                self.root, length, angles[heading], variant="light"
-            )
-            if photo is not None:
-                self._board_ship_photos.append(photo)
-                canvas.create_image(
-                    (hx + tx) / 2.0,
-                    (hy + ty) / 2.0,
-                    image=photo,
-                    anchor="center",
-                )
-            else:
-                for c in (head, tail):
-                    row, col = divmod(c, n)
-                    x0 = margin + col * cell
-                    y0 = margin + row * cell
-                    canvas.create_rectangle(
-                        x0 + 2,
-                        y0 + 2,
-                        x0 + cell - 2,
-                        y0 + cell - 2,
-                        outline=SHIP_COLOR,
-                        width=3,
-                    )
-                canvas.create_line(
-                    tx,
-                    ty,
-                    hx,
-                    hy,
-                    arrow=tk.LAST,
-                    width=3,
-                    fill=SHIP_COLOR,
-                    arrowshape=(10, 14, 5),
-                )
-                canvas.create_text(
-                    hx,
-                    hy - cell * 0.32,
-                    text=f"head {heading}",
-                    font=(FONT_FAMILY, 8, "bold"),
-                    fill=SHIP_COLOR,
-                )
+        if self.show_ship_var.get():
+            self._draw_ship_overlay(self._moving_ship or ship_pose(match.game.state, n))
+        else:
+            self._cancel_ship_motion()
 
         # Human selection outlines.
         if self.human:
@@ -2801,6 +2855,52 @@ class BattleshipApp:
                     outline=SELECT_COLOR,
                     width=3,
                 )
+
+    def _draw_ship_overlay(self, pose: ShipPose) -> None:
+        """Move just the ship, leaving the grid, shots and selection intact."""
+        canvas = self.board_canvas
+        x, y, angle = pose
+        cell = self._board_cell
+        hx = self._board_margin + x * cell
+        hy = self._board_margin + y * cell
+        radians = math.radians(angle)
+        tx = hx - math.sin(radians) * cell
+        ty = hy + math.cos(radians) * cell
+        length = max(24, round(1.96 * cell))
+        key = (length, angle)
+        changed = key != self._ship_photo_key
+        if changed:
+            self._ship_photo = load_rotated_ship_photo(self.root, length, -angle)
+            self._ship_photo_key = key
+        if self._ship_photo is not None:
+            cx, cy = (hx + tx) / 2, (hy + ty) / 2
+            if not canvas.find_withtag("ship"):
+                canvas.create_image(cx, cy, image=self._ship_photo, tags="ship")
+            else:
+                canvas.coords("ship", cx, cy)
+                if changed:
+                    canvas.itemconfigure("ship", image=self._ship_photo)
+            return
+
+        # Without Pillow keep the two cell outlines and heading marker.
+        if canvas.find_withtag("ship"):
+            canvas.coords("ship", tx, ty, hx, hy)
+        else:
+            canvas.create_line(
+                tx, ty, hx, hy, arrow=tk.LAST, width=3, fill=SHIP_COLOR,
+                arrowshape=(10, 14, 5), tags="ship",
+            )
+            for tag in ("bow", "stern"):
+                canvas.create_rectangle(0, 0, 0, 0, outline=SHIP_COLOR, width=3, tags=tag)
+            canvas.create_text(
+                0, 0, font=(FONT_FAMILY, 8, "bold"), fill=SHIP_COLOR, tags="heading"
+            )
+        r = cell / 2 - 2
+        for tag, cx, cy in (("bow", hx, hy), ("stern", tx, ty)):
+            canvas.coords(tag, cx - r, cy - r, cx + r, cy + r)
+        canvas.coords("heading", hx, hy - cell * 0.32)
+        heading = "NESW"[round(angle / 90) % 4]
+        canvas.itemconfigure("heading", text=f"head {heading}")
 
     # -- drawing: heatmap ----------------------------------------------------
     def _draw_heat_axes(self, n: int, margin: float, cell: float) -> None:
@@ -2968,10 +3068,10 @@ class BattleshipApp:
         width = max(int(canvas.winfo_width()), 220)
         if width <= 1:
             width = 260
-        height = 96
+        height = max(60, canvas.winfo_height())
         cx = width / 2.0
         cy = height / 2.0
-        radius = 41.0
+        radius = height / 2 - 6
         canvas.create_oval(
             cx - radius,
             cy - radius,
@@ -2980,7 +3080,7 @@ class BattleshipApp:
             outline=CARD_BORDER,
             dash=(3, 3),
         )
-        target_height = 82
+        target_height = int(radius * 2)
         if (
             self._ship_visual_photo is None
             or self._ship_visual_height != target_height
@@ -3128,7 +3228,7 @@ class BattleshipApp:
         if hasattr(self, "engagement_sub_lbl"):
             self.engagement_sub_lbl.configure(
                 text=(
-                    "Salvo history and reveal contacts on the "
+                    "Shots and reveal contacts on the "
                     f"{cfg.n} × {cfg.n} board"
                 )
             )
@@ -3497,7 +3597,7 @@ class BattleshipApp:
             max_value = 1.0
         best_index = values.index(min(values))
         row_h = height / max(len(rows), 1)
-        track_x = 40.0
+        track_x = 64.0
         value_w = 44.0
         track_w = max(30.0, width - track_x - value_w - 4.0)
         for index, row in enumerate(rows):
@@ -3563,75 +3663,35 @@ class BattleshipApp:
             self.outcomes_sub_lbl.configure(text=subtitle)
 
         canvas = self.donut_canvas
-        canvas.delete("all")
-        size = 104
-        pad = 11
-        bbox = (pad, pad, size - pad, size - pad)
-        segments = (
-            (misses, ACCENT_COLOR),
-            (hits, ORANGE_COLOR),
-            (reveal_count, PURPLE_COLOR),
-        )
-        total = sum(count for count, _color in segments)
-        if total <= 0:
-            canvas.create_arc(
-                *bbox, start=0, extent=360, style="arc",
-                outline=CARD_BORDER, width=11,
-            )
-        else:
-            start = 90.0
-            for count, color in segments:
-                if count <= 0:
-                    continue
-                extent = -360.0 * count / total
-                canvas.create_arc(
-                    *bbox,
-                    start=start,
-                    extent=extent,
-                    style="arc",
-                    outline=color,
-                    width=11,
-                )
-                start += extent
-        center = size / 2.0
-        canvas.create_text(
-            center,
-            center - 5,
-            text=str(shells),
-            font=(FONT_FAMILY, 14, "bold"),
-            fill=TEXT_COLOR,
-        )
-        canvas.create_text(
-            center,
-            center + 10,
-            text="shells",
-            font=(FONT_FAMILY, 7),
-            fill=MUTED_DARK,
-        )
+        if not canvas.find_withtag("total"):
+            bbox = (11, 11, 93, 93)
+            canvas.create_oval(*bbox, outline=CARD_BORDER, width=11)
+            for color in (ACCENT_COLOR, ORANGE_COLOR, PURPLE_COLOR):
+                canvas.create_arc(*bbox, style="arc", outline=color, width=11, tags="segment")
+            canvas.create_text(52, 47, font=(FONT_FAMILY, 14, "bold"),
+                               fill=TEXT_COLOR, tags="total")
+            canvas.create_text(52, 62, text="shells", font=(FONT_FAMILY, 7), fill=MUTED_DARK)
+
+        counts = (misses, hits, reveal_count)
+        total = max(1, sum(counts))
+        start = 90.0
+        for arc, count in zip(canvas.find_withtag("segment"), counts):
+            # Tk treats a full 360-degree arc as empty.
+            extent = -min(359.99, 360.0 * count / total)
+            canvas.itemconfigure(arc, start=start, extent=extent,
+                                 state="normal" if count else "hidden")
+            start += extent
+        canvas.itemconfigure("total", text=str(shells))
 
     # -- drawing: recent-turns observation stream ---------------------------
     def _update_recent_log(self) -> None:
         if not hasattr(self, "log_list"):
             return
-        for child in self.log_list.winfo_children():
-            child.destroy()
         match = self.match
         if match is None:
             return
         cfg = match.config
         history = match.history
-        if not history:
-            self._label(
-                self.log_list,
-                "No turns yet — press Step or Play to begin the observation stream.",
-                size=8,
-                color=MUTED_DARK,
-                bg=CARD_BG,
-                wraplength=310,
-                justify="left",
-            ).pack(anchor="w", pady=(4, 0))
-            return
-
         cumulative: list[float] = []
         running = 0.0
         for decision in match.decision_times:
@@ -3694,48 +3754,22 @@ class BattleshipApp:
             if len(entries) >= 4:
                 break
 
-        for dot_color, line1, line2, time_text in entries[:4]:
-            row = tk.Frame(self.log_list, bg=CARD_BG)
-            row.pack(fill="x", pady=0)
-            dot_canvas = tk.Canvas(
-                row, width=9, height=14, bg=CARD_BG, highlightthickness=0
-            )
-            dot_canvas.pack(side="left", anchor="n", pady=(1, 0))
-            dot_canvas.create_oval(
-                1, 4, 7, 10, fill=dot_color, outline=dot_color
-            )
-            text_box = tk.Frame(row, bg=CARD_BG)
-            text_box.pack(side="left", fill="x", expand=True)
-            self._label(
-                text_box,
-                line1,
-                size=7,
-                color=TEXT_SOFT,
-                bg=CARD_BG,
-                anchor="w",
-                justify="left",
-                wraplength=265,
-            ).pack(anchor="w")
-            self._label(
-                text_box,
-                line2,
-                size=7,
-                color=MUTED_DARK,
-                bg=CARD_BG,
-                anchor="w",
-                justify="left",
-            ).pack(anchor="w")
-            self._label(
-                row,
-                time_text,
-                size=7,
-                color=MUTED_DARK,
-                bg=CARD_BG,
-            ).pack(side="right", anchor="n")
+        for i, (dot, title, detail, stamp) in enumerate(self._log_rows):
+            if i < len(entries):
+                color, first, second, when = entries[i]
+            else:
+                color, first, second, when = CARD_BG, "", "", ""
+                if i == 0:
+                    first = "No turns yet"
+            dot.configure(text="\u25cf", fg=color)
+            title.configure(text=first)
+            detail.configure(text=second)
+            stamp.configure(text=when)
 
     # -- lifecycle -----------------------------------------------------------
     def _on_close(self) -> None:
         self._stop_playing()
+        self._cancel_ship_motion()
         try:
             self.root.destroy()
         except Exception:

@@ -388,9 +388,9 @@ sidebar logo, the mission-panel visual and an optional revealed-ship overlay.
   pill, settings gear and **New game** button.
 * **KPI cards**: Turn, Shells fired, Ship HP and Belief entropy, each with a
   contextual status tag, sub-caption and live sparkline; updated every turn.
-* **Live engagement (left card)**: board canvas plus mission panel.  Latest
-  salvos are red (hit) / grey (miss) with readable marks and older salvos
-  fade progressively.  Amber outlines mark a reveal's pre-move head/tail and
+* **Live engagement (left card)** shows the latest salvo with red hits and
+  grey misses. Enable **Show previous shots** to include older salvos that
+  fade with age. Amber outlines mark a reveal's pre-move head/tail and
   orange marks human-selected cells.  A **Reveal ship** toggle draws the ship
   over the two occupied cells, rotated to its heading (with a grid + arrow
   fallback when Pillow/image loading is unavailable).  The mission panel
